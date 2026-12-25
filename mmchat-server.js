@@ -113,7 +113,7 @@ http.createServer((req,res)=>{
   if(req.method==='GET'&&url.pathname==='/sw.js'){res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8','Cache-Control':'no-cache'});return fs.createReadStream(path.join(__dirname,'sw.js')).pipe(res)}
   if(req.method==='GET'&&url.pathname==='/icon.png'){res.writeHead(200,{'Content-Type':'image/png'});return fs.createReadStream(path.join(__dirname,'icon.png')).pipe(res)}
   if(req.method==='GET'&&url.pathname==='/manifest.webmanifest'){res.writeHead(200,{'Content-Type':'application/manifest+json'});
-    return res.end(JSON.stringify({name:'mmChat',short_name:'mmChat',start_url:'/',display:'standalone',background_color:'#0b1c33',theme_color:'#0b1c33',icons:[{src:'/icon.png',sizes:'192x192',type:'image/png'}]}))}
+    return res.end(JSON.stringify({name:'mmChat',short_name:'mmChat',start_url:'/',display:'standalone',background_color:'#0b1c33',theme_color:'#0b1c33',icons:[{src:'/icon.png',sizes:'512x512',type:'image/png',purpose:'any'},{src:'/icon.png',sizes:'512x512',type:'image/png',purpose:'maskable'}]}))}
   if(req.method==='GET'&&url.pathname==='/config')return send(res,200,{giphy:process.env.GIPHY_KEY||''}); // GIPHY keys are used from the browser
   if(req.method==='GET'&&url.pathname==='/key')return send(res,200,{key:PUBLIC});
   if(req.method==='GET'&&url.pathname==='/events'){
