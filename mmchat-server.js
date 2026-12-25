@@ -1,126 +1,179 @@
 // mmChat server: no dependencies. Run: node mmchat-server.js  →  http://localhost:3001
-const http=require('http'),https=require('https'),fs=require('fs'),path=require('path'),crypto=require('crypto');
-const PORT=process.env.PORT||3001,rooms=new Map(); // kept in memory, cleared on restart
-const MAX_FILE=8*1024*1024,MAX_ALL=200*1024*1024,files=new Map(); // uploads stay in memory, oldest dropped first
+const http=require('http'),fs=require('fs'),path=require('path'),crypto=require('crypto');
+const PORT=process.env.PORT||3001,rooms=new Map();
+// users, messages and uploads are saved here, so they survive a restart
+const DATA=process.env.DATA_DIR||path.join(__dirname,'data'),DB=path.join(DATA,'db.json'),FILES=path.join(DATA,'files');
+const CONTACT=process.env.CONTACT||'mailto:admin@example.com'; // sent to the push services
+const MAX_FILE=8*1024*1024,MAX_ALL=200*1024*1024,files=new Map(); // oldest upload dropped first
 let used=0;
-const drop=id=>{const f=files.get(id);if(f){used-=f.data.length;files.delete(id)}};
+
+/* ---- limits, per person (internet address) ---- */
+const MAX_NAMES=Number(process.env.MAX_NAMES)||3; // users one person can create in a room
+const MAX_MINE=40*1024*1024,IDLE=30*24*3600*1000,hits=new Map(),busy=new Map();
+/* behind a tunnel or proxy the real address is the last one in X-Forwarded-For; it is only believed from this machine, or with TRUST_PROXY=1 */
+const who=req=>{let ip=req.socket.remoteAddress||'';const f=req.headers['x-forwarded-for'];
+  if(f&&(process.env.TRUST_PROXY==='1'||process.env.RENDER||/^(::1|127\.|::ffff:127\.)/.test(ip)))ip=f.split(',').pop().trim();
+  return crypto.createHash('sha256').update(ip).digest('hex').slice(0,16)};
+/* true when this is more than max times within ms */
+function tooMany(key,max,ms){const now=Date.now(),list=(hits.get(key)||[]).filter(t=>now-t<ms);
+  if(list.length>=max){hits.set(key,list);return true}list.push(now);hits.set(key,list);return false}
+setInterval(()=>{for(const[k,l]of hits)if(Date.now()-l[l.length-1]>3600000)hits.delete(k)},600000);
+const drop=id=>{const f=files.get(id);if(f){used-=f.size;files.delete(id);fs.rmSync(path.join(FILES,id),{force:true})}};
+
+/* ---- saving ---- */
+fs.mkdirSync(FILES,{recursive:true});
+let vapid,timer;
+if(fs.existsSync(DB)){ // a damaged file stops the server here, so it is never overwritten with an empty one
+  const d=JSON.parse(fs.readFileSync(DB,'utf8'));vapid=d.vapid;
+  for(const[name,r]of d.rooms)rooms.set(name,{seq:r.seq,messages:r.messages,users:new Map(r.users),clients:new Map()});
+  for(const[id,f]of d.files){files.set(id,f);used+=f.size}}
+function write(){clearTimeout(timer);timer=null;
+  const d={vapid,files:[...files],rooms:[...rooms].map(([name,r])=>[name,{seq:r.seq,messages:r.messages,users:[...r.users]}])};
+  fs.writeFileSync(DB+'.tmp',JSON.stringify(d),{mode:0o600});fs.renameSync(DB+'.tmp',DB)}
+const save=()=>{timer=timer||setTimeout(write,500)};
+for(const s of['SIGINT','SIGTERM'])process.on(s,()=>{write();process.exit()});
+
+/* ---- Web Push (RFC 8291 encryption, RFC 8292 VAPID) ---- */
+if(!vapid){vapid=crypto.generateKeyPairSync('ec',{namedCurve:'prime256v1'}).privateKey.export({format:'jwk'});write()}
+const b64=b=>Buffer.from(b).toString('base64url'),un=s=>Buffer.from(s,'base64url');
+const PUBLIC=b64(Buffer.concat([Buffer.from([4]),un(vapid.x),un(vapid.y)]));
+const hkdf=(ikm,salt,info,n)=>Buffer.from(crypto.hkdfSync('sha256',ikm,salt,info,n));
+/* the server calls this address, so only real push services are accepted */
+const pushHost=e=>{try{const u=new URL(e);return u.protocol==='https:'&&/(^|\.)(fcm\.googleapis\.com|push\.services\.mozilla\.com|notify\.windows\.com|push\.apple\.com)$/.test(u.hostname)}catch{return false}};
+function encrypt(sub,payload){
+  const ua=un(sub.keys.p256dh),ec=crypto.createECDH('prime256v1'),as=ec.generateKeys(),salt=crypto.randomBytes(16);
+  const ikm=hkdf(ec.computeSecret(ua),un(sub.keys.auth),Buffer.concat([Buffer.from('WebPush: info\0'),ua,as]),32);
+  const c=crypto.createCipheriv('aes-128-gcm',hkdf(ikm,salt,'Content-Encoding: aes128gcm\0',16),hkdf(ikm,salt,'Content-Encoding: nonce\0',12));
+  const body=Buffer.concat([c.update(Buffer.concat([Buffer.from(payload),Buffer.from([2])])),c.final(),c.getAuthTag()]);
+  return Buffer.concat([salt,Buffer.from([0,0,16,0,65]),as,body])}
+async function push(u,payload){
+  try{const head=b64(JSON.stringify({typ:'JWT',alg:'ES256'}))+'.'+b64(JSON.stringify({aud:new URL(u.sub.endpoint).origin,exp:Math.floor(Date.now()/1000)+3600,sub:CONTACT}));
+    const sig=b64(crypto.sign('sha256',Buffer.from(head),{key:crypto.createPrivateKey({key:vapid,format:'jwk'}),dsaEncoding:'ieee-p1363'}));
+    const res=await fetch(u.sub.endpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),body:encrypt(u.sub,payload),
+      headers:{Authorization:`vapid t=${head}.${sig}, k=${PUBLIC}`,'Content-Encoding':'aes128gcm',TTL:'86400',Urgency:'high'}});
+    if(res.status===404||res.status===410){delete u.sub;save()} // the browser cancelled it
+    else if(!res.ok)console.error('push failed',res.status,await res.text())}
+  catch(e){console.error('push failed',e.message)}}
+function notify(room,r,m){
+  const from=[...r.users.values()].find(u=>u.id===m.id);
+  const data={room,from:m.id,private:!!m.to,name:m.name,text:(m.text||'📎 '+m.file.name).slice(0,150)};
+  for(const u of r.users.values())if(u.sub&&(!m.to||u.id===m.to)&&u!==from&&u.sub.endpoint!==from?.sub?.endpoint)push(u,JSON.stringify({...data,to:u.name}))}
 /* only real pictures are shown in the page; everything else is a download, so an uploaded file can never run here */
 const imageType=b=>b.subarray(0,4).toString('hex')==='89504e47'?'image/png':b.subarray(0,3).toString('hex')==='ffd8ff'?'image/jpeg':b.subarray(0,4).toString()==='GIF8'?'image/gif':b.subarray(8,12).toString()==='WEBP'?'image/webp':null;
-const b64u=b=>Buffer.from(b).toString('base64').replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
-const unb64u=s=>Buffer.from(String(s||'').replace(/-/g,'+').replace(/_/g,'/'),'base64');
-const vapidFile=path.join(__dirname,'vapid.json');
-function loadVapid(){
-  try{if(process.env.VAPID_PUBLIC_KEY&&process.env.VAPID_PRIVATE_KEY)return{publicKey:process.env.VAPID_PUBLIC_KEY,privateKey:process.env.VAPID_PRIVATE_KEY};
-    if(fs.existsSync(vapidFile))return JSON.parse(fs.readFileSync(vapidFile,'utf8'))}catch{}
-  const ecdh=crypto.createECDH('prime256v1');ecdh.generateKeys();
-  const keys={publicKey:b64u(ecdh.getPublicKey()),privateKey:b64u(ecdh.getPrivateKey())};
-  try{fs.writeFileSync(vapidFile,JSON.stringify(keys))}catch{}
-  return keys}
-const vapid=loadVapid();
-function vapidAuth(endpoint){
-  const aud=new URL(endpoint).origin,now=Math.floor(Date.now()/1000);
-  const head=b64u(JSON.stringify({typ:'JWT',alg:'ES256'})),body=b64u(JSON.stringify({aud,exp:now+12*3600,sub:'mailto:mmchat@localhost'}));
-  const pub=unb64u(vapid.publicKey),priv=unb64u(vapid.privateKey);
-  const key=crypto.createPrivateKey({key:{kty:'EC',crv:'P-256',x:b64u(pub.subarray(1,33)),y:b64u(pub.subarray(33,65)),d:b64u(priv)},format:'jwk'});
-  return 'vapid t='+head+'.'+body+'.'+b64u(crypto.sign('SHA256',Buffer.from(head+'.'+body),{key,dsaEncoding:'ieee-p1363'}))+', k='+vapid.publicKey}
-function encryptPush(sub,payload){
-  const userPub=unb64u(sub.keys.p256dh),auth=unb64u(sub.keys.auth),local=crypto.createECDH('prime256v1');local.generateKeys();
-  const shared=local.computeSecret(userPub),salt=crypto.randomBytes(16),ikm=Buffer.from(crypto.hkdfSync('sha256',shared,auth,Buffer.concat([Buffer.from('WebPush: info\0'),userPub,local.getPublicKey()]),32));
-  const cek=Buffer.from(crypto.hkdfSync('sha256',ikm,salt,Buffer.from('Content-Encoding: aes128gcm\0'),16));
-  const nonce=Buffer.from(crypto.hkdfSync('sha256',ikm,salt,Buffer.from('Content-Encoding: nonce\0'),12));
-  const cipher=crypto.createCipheriv('aes-128-gcm',cek,nonce),enc=Buffer.concat([cipher.update(Buffer.concat([Buffer.from(payload),Buffer.from([2])])),cipher.final(),cipher.getAuthTag()]);
-  const rs=Buffer.alloc(4);rs.writeUInt32BE(4096);return Buffer.concat([salt,rs,Buffer.from([65]),local.getPublicKey(),enc])}
-function sendPush(room,user,data){
-  if(!user?.sub?.endpoint||!user.sub.keys)return;
-  const body=encryptPush(user.sub,JSON.stringify(data)),url=new URL(user.sub.endpoint);
-  const req=https.request({hostname:url.hostname,path:url.pathname+url.search,method:'POST',headers:{Authorization:vapidAuth(user.sub.endpoint),TTL:'60',Urgency:'high','Content-Encoding':'aes128gcm','Content-Type':'application/octet-stream','Content-Length':body.length}},res=>{
-    if(res.statusCode===404||res.statusCode===410)user.sub=null;res.resume()});
-  req.on('error',()=>{});req.end(body)}
-function note(r,u,text,file,to){
-  const payload=peer=>({room:r.name,private:!!to,from:u.id,name:u.name,to:peer.name,text:text||(file?'📎 '+file.name:'Νέο μήνυμα')});
-  if(to){const peer=[...r.users.values()].find(x=>x.id===to);if(peer)sendPush(r,peer,payload(peer))}
-  else for(const peer of r.users.values())if(peer.id!==u.id)sendPush(r,peer,payload(peer))}
 function upload(req,res,url){
   const r=rooms.get(url.searchParams.get('room')),u=r?.users.get(url.searchParams.get('token'));
   if(!u)return send(res,403,{error:'Μπες ξανά στο δωμάτιο'});
+  const to=target(r,u,url.searchParams.get('to'));if(to===null){req.resume();return send(res,400,{error:'Άγνωστος παραλήπτης'})}
   const big=()=>send(res,413,{error:'Το αρχείο είναι πάνω από 8 MB'});
   if(Number(req.headers['content-length'])>MAX_FILE){req.resume();return big()}
+  const ip=who(req),refuse=error=>{req.resume();send(res,429,{error})};
+  if((busy.get(ip)||0)>=2)return refuse('Περίμενε να τελειώσουν τα άλλα αρχεία');
+  if(tooMany('up:'+ip,10,600000))return refuse('Πολλά αρχεία. Δοκίμασε ξανά σε λίγα λεπτά.');
+  busy.set(ip,(busy.get(ip)||0)+1);res.on('close',()=>{const n=busy.get(ip)-1;n?busy.set(ip,n):busy.delete(ip)});
   const parts=[];let size=0;
   req.on('data',d=>{size+=d.length;if(size>MAX_FILE)req.destroy();else parts.push(d)});
   req.on('end',()=>{if(!size)return send(res,400,{error:'Άδειο αρχείο'});
     if(Date.now()-u.at<600)return send(res,429,{error:'Πολύ γρήγορα!'});u.at=Date.now();
     const data=Buffer.concat(parts),id=crypto.randomBytes(18).toString('hex'),name=clean(url.searchParams.get('name'),80)||'αρχείο',type=imageType(data);
-    files.set(id,{data,name,type});used+=size;for(const old of files.keys()){if(used<=MAX_ALL)break;drop(old)}
-    post(r,u,'',{url:'/file/'+id,name,size,image:!!type},Number(url.searchParams.get('to'))||0);send(res,200,{ok:true})})}
-function post(r,u,text,file,to){
-  to=Number(to)||0;if(to&&![...r.users.values()].some(x=>x.id===to&&x.id!==u.id))return;
-  const m={n:++r.seq,id:u.id,name:u.name,text,file,time:Date.now()};if(to)m.to=to;r.messages.push(m);
-  if(r.messages.length>100){const old=r.messages.shift();if(old.file)drop(old.file.url.slice(6))}
-  emit(r,'msg',m,x=>!to||x.id===u.id||x.id===to);note(r,u,text,file,to)}
+    fs.writeFileSync(path.join(FILES,id),data);files.set(id,{size,name,type,ip});used+=size;
+    // over your own allowance, your own oldest files go, not other people's
+    let own=0;for(const f of files.values())if(f.ip===ip)own+=f.size;
+    for(const[old,f]of files){if(own<=MAX_MINE)break;if(f.ip===ip){own-=f.size;drop(old)}}for(const old of files.keys()){if(used<=MAX_ALL)break;drop(old)}
+    post(r,u,'',{url:'/file/'+id,name,size,image:!!type},to);send(res,200,{ok:true})})}
+const REACTIONS=['👍','❤️','😂','😮','😢','🔥'];
+/* to = 0 for the whole room, a user id for a private message; null if there is no such user */
+const target=(r,u,v)=>{const to=Number(v)||0;return !to||(to!==u.id&&[...r.users.values()].some(o=>o.id===to))?to:null};
+const mine=(m,id)=>!m.to||m.to===id||m.id===id; // may this user see the message?
+const conv=m=>m.to?Math.min(m.id,m.to)+'-'+Math.max(m.id,m.to):'all';
+function post(r,u,text,file,to){const m={n:++r.seq,id:u.id,name:u.name,text,file,to:to||undefined,time:Date.now()};r.messages.push(m);
+  for(const[name,room]of rooms)if(room===r)notify(name,r,m);
+  const same=r.messages.filter(x=>conv(x)===conv(m)); // the last 100 of each conversation are kept
+  if(same.length>100){const old=same[0];r.messages.splice(r.messages.indexOf(old),1);if(old.file)drop(old.file.url.slice(6))}
+  emit(r,'msg',m,o=>mine(m,o.id));save()}
 const send=(res,code,data)=>{res.writeHead(code,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data))};
 const clean=(v,n)=>String(v||'').replace(/\s+/g,' ').trim().slice(0,n);
-const emit=(r,event,data,pred)=>{for(const [c,u] of r.clients)if(!pred||pred(u))c.write(`event: ${event}\ndata: ${JSON.stringify(typeof data==='function'?data(u):data)}\n\n`)};
-const reads=r=>emit(r,'reads',u=>{
-  const all=[...r.users.values()].filter(x=>x.read).map(x=>({id:x.id,name:x.name,n:x.read})),dm={},own={0:u.read||0};
-  for(const x of r.users.values())if(x.id!==u.id)dm[x.id]=x.dmRead?.[u.id]||0;
-  for(const [peer,n] of Object.entries(u.dmRead||{}))own[peer]=n;
-  return{all,dm,own}});
-/* one entry per person: online while any of their connections is open, otherwise when they were last connected */
-const online=r=>{const live=new Set([...r.clients.values()].map(u=>u.id)),all=new Map();
-  for(const u of r.users.values())if(u.last){const prev=all.get(u.name);if(!prev||u.last>=prev.last)all.set(u.name,{id:u.id,name:u.name,last:Math.max(u.last,prev?.last||0),online:live.has(u.id)||prev?.online})}
-  emit(r,'users',[...all.values()].map(u=>({...u,online:[...r.clients.values()].some(c=>c.name===u.name)})))};
-const mime={'.js':'application/javascript; charset=utf-8','.png':'image/png','.webmanifest':'application/manifest+json; charset=utf-8'};
-function asset(res,name){const file=path.join(__dirname,name);if(!fs.existsSync(file))return send(res,404,{error:'Δεν βρέθηκε'});
-  res.writeHead(200,{'Content-Type':mime[path.extname(name)]||'application/octet-stream','Cache-Control':name==='sw.js'?'no-cache':'public, max-age=3600'});fs.createReadStream(file).pipe(res)}
+const sse=(c,event,data)=>c.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+const emit=(r,event,data,who)=>{for(const[c,u]of r.clients)if(!who||who(u))sse(c,event,data)};
+/* everyone sees who read the room; private read positions go only to the two people concerned */
+const reads=r=>{const all=[...r.users.values()];
+  for(const[c,u]of r.clients){const dm={},own={0:u.read||0,...u.dm};
+    for(const o of all)if(o.dm?.[u.id])dm[o.id]=o.dm[u.id];
+    sse(c,'reads',{all:all.filter(o=>o.read).map(o=>({id:o.id,name:o.name,n:o.read})),dm,own})}};
+/* one entry per name: online while any of their connections is open, otherwise when they were last connected */
+const online=r=>{const live=new Set([...r.clients.values()].map(u=>u.name)),all=new Map();
+  for(const u of r.users.values())if(u.last&&!(all.get(u.name)?.last>u.last))all.set(u.name,{id:u.id,last:u.last});
+  emit(r,'users',[...all].map(([name,o])=>({id:o.id,name,last:o.last,online:live.has(name)})))};
 
 http.createServer((req,res)=>{
   const url=new URL(req.url,'http://x');
   if(req.method==='GET'&&(url.pathname==='/'||url.pathname==='/mmChat.html')){
     res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});return fs.createReadStream(path.join(__dirname,'mmChat.html')).pipe(res)}
-  if(req.method==='GET'&&url.pathname==='/sw.js')return asset(res,'sw.js');
-  if(req.method==='GET'&&url.pathname==='/manifest.webmanifest')return asset(res,'manifest.webmanifest');
-  if(req.method==='GET'&&url.pathname==='/icon.png')return asset(res,'icon.png');
-  if(req.method==='GET'&&url.pathname==='/key')return send(res,200,{key:vapid.publicKey});
+  if(req.method==='GET'&&url.pathname==='/sw.js'){res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8','Cache-Control':'no-cache'});return fs.createReadStream(path.join(__dirname,'sw.js')).pipe(res)}
+  if(req.method==='GET'&&url.pathname==='/icon.png'){res.writeHead(200,{'Content-Type':'image/png'});return fs.createReadStream(path.join(__dirname,'icon.png')).pipe(res)}
+  if(req.method==='GET'&&url.pathname==='/manifest.webmanifest'){res.writeHead(200,{'Content-Type':'application/manifest+json'});
+    return res.end(JSON.stringify({name:'mmChat',short_name:'mmChat',start_url:'/',display:'standalone',background_color:'#0b1c33',theme_color:'#0b1c33',icons:[{src:'/icon.png',sizes:'192x192',type:'image/png'}]}))}
+  if(req.method==='GET'&&url.pathname==='/key')return send(res,200,{key:PUBLIC});
   if(req.method==='GET'&&url.pathname==='/events'){
     const r=rooms.get(url.searchParams.get('room')),u=r?.users.get(url.searchParams.get('token'));
     if(!u)return send(res,403,{error:'Άγνωστη συνεδρία'});
     res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache',Connection:'keep-alive','X-Accel-Buffering':'no'});
-    r.clients.set(res,u);u.last=Date.now();
-    res.write(`event: history\ndata: ${JSON.stringify(r.messages.filter(m=>!m.to||m.to===u.id||m.id===u.id))}\n\n`);online(r);reads(r);
-    return req.on('close',()=>{r.clients.delete(res);u.last=Date.now();online(r)})}
+    r.clients.set(res,u);u.last=Date.now();save();sse(res,'history',r.messages.filter(m=>mine(m,u.id)));online(r);reads(r);
+    return req.on('close',()=>{r.clients.delete(res);u.last=Date.now();save();online(r)})}
   if(req.method==='GET'&&url.pathname.startsWith('/file/')){const f=files.get(url.pathname.slice(6));
     if(!f)return send(res,404,{error:'Το αρχείο δεν υπάρχει πια'});
     res.writeHead(200,{'Content-Type':f.type||'application/octet-stream','X-Content-Type-Options':'nosniff','Content-Disposition':(f.type?'inline':'attachment')+"; filename*=UTF-8''"+encodeURIComponent(f.name).replace(/['()*]/g,'_')});
-    return res.end(f.data)}
+    return fs.createReadStream(path.join(FILES,url.pathname.slice(6))).on('error',()=>res.destroy()).pipe(res)}
   if(req.method==='POST'&&url.pathname==='/upload')return upload(req,res,url);
   if(req.method!=='POST')return send(res,404,{error:'Δεν βρέθηκε'});
   let body='';req.setEncoding('utf8');
-  req.on('data',d=>{body+=d;if(body.length>8000)req.destroy()});
+  req.on('data',d=>{body+=d;if(body.length>4000)req.destroy()});
   req.on('end',()=>{let a;try{a=JSON.parse(body)||{}}catch{return send(res,400,{error:'Λάθος αίτημα'})}
     const room=clean(a.room,20).toLowerCase();
-    if(url.pathname==='/join'){const name=clean(a.name,20);if(!name||!room)return send(res,400,{error:'Γράψε όνομα και δωμάτιο'});
-      if(!rooms.has(room)){if(rooms.size>=500)return send(res,429,{error:'Πάρα πολλά δωμάτια'});rooms.set(room,{name:room,users:new Map(),clients:new Map(),messages:[],seq:0})}
-      const r=rooms.get(room),prev=a.token&&r.users.get(a.token);
-      if(prev&&prev.name===name)return send(res,200,{room,token:a.token,id:prev.id,name});
+    if(url.pathname==='/join'){const ip=who(req),name=clean(a.name,20);
+      if(tooMany('join:'+ip,20,60000))return send(res,429,{error:'Πολλές προσπάθειες. Περίμενε ένα λεπτό.'});if(!name||!room)return send(res,400,{error:'Γράψε όνομα και δωμάτιο'});
+      if(!rooms.has(room)){if(tooMany('room:'+ip,5,3600000))return send(res,429,{error:'Έφτιαξες πολλά δωμάτια. Δοκίμασε αργότερα.'});if(rooms.size>=500)return send(res,429,{error:'Πάρα πολλά δωμάτια'});rooms.set(room,{users:new Map(),clients:new Map(),messages:[],seq:0})}
+      const r=rooms.get(room);
+      const known=r.users.get(a.token); // same browser coming back: same user
+      if(known&&known.name===name){known.ip=ip;save()}
+      if(known&&known.name===name)return send(res,200,{room,token:a.token,id:known.id,name});
+      if([...r.users.values()].some(o=>o.name.toLowerCase()===name.toLowerCase()))return send(res,409,{error:'Το όνομα υπάρχει ήδη σε αυτό το δωμάτιο. Διάλεξε άλλο.'});
+      // names unused for 30 days no longer count against the limit
+      const count=[...r.users.values()].filter(o=>o.ip===ip&&Date.now()-(o.last||0)<IDLE).length;
+      if(count>=MAX_NAMES)return send(res,429,{error:'Έχεις ήδη '+MAX_NAMES+' χρήστες σε αυτό το δωμάτιο'});
       if(r.users.size>=100)return send(res,429,{error:'Το δωμάτιο γέμισε'});
-      const token=crypto.randomBytes(18).toString('hex'),id=Math.max(0,...[...r.users.values()].map(u=>u.id))+1;r.users.set(token,{id,name,at:0,dmRead:{}});
+      const token=crypto.randomBytes(18).toString('hex'),id=r.users.size+1;r.users.set(token,{id,name,at:0,ip,last:Date.now()});save();
       return send(res,200,{room,token,id,name})}
+    if(url.pathname==='/subscribe'){const r=rooms.get(room),u=r?.users.get(a.token),s=a.sub;
+      if(!u)return send(res,403,{error:'Μπες ξανά στο δωμάτιο'});
+      if(s===null){delete u.sub;save();return send(res,200,{ok:true})}
+      if(!pushHost(s?.endpoint)||un(String(s.keys?.p256dh)).length!==65||un(String(s.keys?.auth)).length!==16)return send(res,400,{error:'Λάθος συνδρομή ειδοποιήσεων'});
+      for(const o of r.users.values())if(o.sub?.endpoint===s.endpoint)delete o.sub; // one user per device in a room
+      u.sub={endpoint:s.endpoint,keys:{p256dh:s.keys.p256dh,auth:s.keys.auth}};save();return send(res,200,{ok:true})}
     if(url.pathname==='/send'){const r=rooms.get(room),u=r?.users.get(a.token),text=clean(a.text,300);
       if(!u)return send(res,403,{error:'Μπες ξανά στο δωμάτιο'});
       if(!text)return send(res,400,{error:'Άδειο μήνυμα'});
+      const to=target(r,u,a.to);if(to===null)return send(res,400,{error:'Άγνωστος παραλήπτης'});
       if(Date.now()-u.at<600)return send(res,429,{error:'Πολύ γρήγορα!'});u.at=Date.now();
-      post(r,u,text,null,a.to);return send(res,200,{ok:true})}
-    if(url.pathname==='/read'){const r=rooms.get(room),u=r?.users.get(a.token),n=Math.min(Number(a.n)||0,r?.seq||0),to=Number(a.to)||0;
+      post(r,u,text,undefined,to);return send(res,200,{ok:true})}
+    if(url.pathname==='/react'){const r=rooms.get(room),u=r?.users.get(a.token);
       if(!u)return send(res,403,{error:'Μπες ξανά στο δωμάτιο'});
-      if(to){if(n>(u.dmRead[to]||0)){u.dmRead[to]=n;reads(r)}}
-      else if(n>(u.read||0)){u.read=n;reads(r)}
+      const m=r.messages.find(x=>x.n===a.n);
+      if(!m||!mine(m,u.id)||!REACTIONS.includes(a.emoji))return send(res,400,{error:'Δεν γίνεται αντίδραση εδώ'});
+      if(Date.now()-u.reacted<200)return send(res,429,{error:'Πολύ γρήγορα!'});u.reacted=Date.now();
+      // one reaction per person on each message; the same one again removes it
+      const all=m.reactions||{},had=all[a.emoji]?.includes(u.id);
+      for(const e in all){all[e]=all[e].filter(id=>id!==u.id);if(!all[e].length)delete all[e]}
+      if(!had)(all[a.emoji]=all[a.emoji]||[]).push(u.id);
+      m.reactions=all;save();emit(r,'react',{n:m.n,reactions:all},o=>mine(m,o.id));return send(res,200,{ok:true})}
+    if(url.pathname==='/typing'){const r=rooms.get(room),u=r?.users.get(a.token);
+      if(!u)return send(res,403,{error:'Μπες ξανά στο δωμάτιο'});
+      const to=target(r,u,a.to);if(to===null)return send(res,400,{error:'Άγνωστος παραλήπτης'});
+      if(!(Date.now()-u.typed<1000)){u.typed=Date.now();emit(r,'typing',{id:u.id,name:u.name,to},o=>o.id!==u.id&&(!to||o.id===to))}
       return send(res,200,{ok:true})}
-    if(url.pathname==='/typing'){const r=rooms.get(room),u=r?.users.get(a.token),to=Number(a.to)||0;
+    if(url.pathname==='/read'){const r=rooms.get(room),u=r?.users.get(a.token),n=Math.min(Number(a.n)||0,r?.seq||0);
       if(!u)return send(res,403,{error:'Μπες ξανά στο δωμάτιο'});
-      emit(r,'typing',{id:u.id,name:u.name,to},x=>x.id!==u.id&&(!to||x.id===to));return send(res,200,{ok:true})}
-    if(url.pathname==='/subscribe'){const r=rooms.get(room),u=r?.users.get(a.token);
-      if(!u)return send(res,403,{error:'Μπες ξανά στο δωμάτιο'});
-      u.sub=a.sub&&a.sub.endpoint?a.sub:null;return send(res,200,{ok:true})}
+      const to=target(r,u,a.to);if(to===null)return send(res,400,{error:'Άγνωστος παραλήπτης'});
+      if(n>((to?u.dm?.[to]:u.read)||0)){if(to)(u.dm=u.dm||{})[to]=n;else u.read=n;save();reads(r)}return send(res,200,{ok:true})}
     send(res,404,{error:'Δεν βρέθηκε'})});
 }).listen(PORT,'0.0.0.0',()=>console.log('mmChat running at http://localhost:'+PORT));
 setInterval(()=>{for(const r of rooms.values())for(const c of r.clients.keys())c.write(': ping\n\n')},25000);

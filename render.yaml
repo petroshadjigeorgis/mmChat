@@ -10,3 +10,5 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "20"
+      - key: TRUST_PROXY
+        value: "1"

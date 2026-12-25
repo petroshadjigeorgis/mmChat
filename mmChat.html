@@ -13,10 +13,12 @@ header b{font-size:20px}header>span{flex:none}header>span button{font-size:13px;
 .m{align-self:flex-start;max-width:82%;padding:8px 13px;border-radius:4px 18px 18px 18px;background:var(--c);overflow-wrap:anywhere;animation:in .35s cubic-bezier(.2,1.6,.4,1)}
 .m.me{align-self:flex-end;border-radius:18px 4px 18px 18px;background:linear-gradient(135deg,#ffe58f,#f0b83c);color:#241600}
 .m small{display:block;font-size:11px;opacity:.8}.st{display:block;text-align:right;font-size:11px;margin-top:2px;opacity:.75}.st.seen{opacity:1;color:#0567c9;font-weight:700}.m.big .st{color:#ccc}.m.big .st.seen{color:#53bdeb}
-.m img{display:block;max-width:100%;max-height:260px;border-radius:10px;margin:4px 0}.m a{color:inherit;font-weight:700}#form #clip{background:#ffffff1c;color:#fff;padding:11px 14px}
+.m img{display:block;max-width:100%;max-height:260px;border-radius:10px;margin:4px 0}.m a{color:inherit;font-weight:700}#form #clip,#form #paste{background:#ffffff1c;color:#fff;padding:11px 14px}
 .m.big{background:none;color:#fff;font-size:44px;line-height:1.2}
 #quick{display:flex;flex-wrap:wrap;gap:6px;padding:6px 10px}#quick button{background:#ffffff1c;color:#fff;padding:5px 12px}
 #form{display:flex;gap:8px;padding:10px}#text{flex:1}
+#form #clip,#form #paste{flex:none}.m{cursor:pointer}.r:not(:empty),.pick{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+.m .r button,.m .pick button{font-size:14px;line-height:1.3;padding:2px 8px;font-weight:400;background:#0006;color:#fff}.m .r button.on{background:#fff;color:#241600;font-weight:700}.m .pick button{font-size:20px}
 #note{min-height:18px;text-align:center;color:#ffd1d1;font-size:13px}
 .fly{position:fixed;bottom:60px;font-size:54px;pointer-events:none;animation:fly 2.2s ease-out forwards}
 @keyframes in{from{opacity:0;transform:translateY(14px) scale(.85)}}@keyframes fly{to{transform:translateY(-70vh) rotate(25deg) scale(1.5);opacity:0}}
@@ -24,7 +26,7 @@ header b{font-size:20px}header>span{flex:none}header>span button{font-size:13px;
 </style></head><body>
 <form id="join" class="card"><h1>💬 mmChat</h1><input id="name" placeholder="Το όνομά σου" maxlength="20" required><input id="room" placeholder="Δωμάτιο (π.χ. parea)" maxlength="20" required><button>Μπες ▶</button><div id="err" role="alert"></div></form>
 <main id="chat" class="card" hidden><header><div><b>💬 mmChat · <span id="title"></span></b><small id="users"></small></div><span><button id="bell" type="button">🔔 Ειδοποιήσεις</button> <button id="leave" type="button">Έξοδος</button></span></header>
-<div id="list"></div><div id="typing" aria-live="polite"></div><div id="note" role="status"></div><div id="quick"></div><form id="form"><button id="clip" type="button" aria-label="Στείλε φωτογραφία ή αρχείο">📎</button><input id="pick" type="file" multiple hidden><input id="text" maxlength="300" autocomplete="off" placeholder="Γράψε μήνυμα…"><button>Στείλε</button></form></main>
+<div id="list"></div><div id="typing" aria-live="polite"></div><div id="note" role="status"></div><div id="quick"></div><form id="form"><button id="clip" type="button" aria-label="Στείλε φωτογραφία ή αρχείο">📎</button><input id="pick" type="file" multiple hidden><button id="paste" type="button" aria-label="Επικόλληση εικόνας" hidden>📋</button><input id="text" maxlength="300" autocomplete="off" placeholder="Γράψε μήνυμα…"><button>Στείλε</button></form></main>
 <script>
 const $=id=>document.getElementById(id);let me,stream,msgs=[],users=[],reads={all:[],dm:{},own:{}},peer=0,told={},typers=new Map(),typed=0;
 /* peer = 0 is the whole room, otherwise the id of the person in a private chat */
@@ -57,7 +59,16 @@ function add(m,fresh){const el=document.createElement('div'),who=document.create
   if(/^(\p{Extended_Pictographic}|\uFE0F|\u200D|\s){1,8}$/u.test(m.text)){el.classList.add('big');
     if(fresh){const f=document.createElement('span');f.className='fly';f.textContent=m.text;f.style.left=10+Math.random()*70+'vw';document.body.append(f);setTimeout(()=>f.remove(),2300)}}
   el.dataset.n=m.n;if(m.id===me.id){const s=document.createElement('span');s.className='st';el.append(s)}
+  const r=document.createElement('div');r.className='r';el.insertBefore(r,el.querySelector('.st'));reactions(el,m);
+  el.onclick=e=>{if(!e.target.closest('a,button'))picker(el,m)};
   $('list').append(el);$('list').scrollTop=$('list').scrollHeight}
+/* reactions: tap a message to choose, tap a chosen one to add or remove yours */
+async function react(n,emoji){try{await post('/react',{room:me.room,token:me.token,n,emoji})}catch(e){$('note').textContent=e.message}}
+const reactButton=(m,emoji,label)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=e=>{e.stopPropagation();document.querySelector('.pick')?.remove();react(m.n,emoji)};return b};
+function reactions(el,m){el.querySelector('.r').replaceChildren(...Object.entries(m.reactions||{}).map(([emoji,ids])=>{
+  const b=reactButton(m,emoji,emoji+' '+ids.length);b.title=ids.map(id=>id===me.id?me.name:nameOf(id)).join(', ');if(ids.includes(me.id))b.className='on';return b}))}
+function picker(el,m){const open=el.querySelector('.pick');document.querySelector('.pick')?.remove();if(open)return;
+  const p=document.createElement('div');p.className='pick';p.append(...['👍','❤️','😂','😮','😢','🔥'].map(e=>reactButton(m,e,e)));el.append(p);p.scrollIntoView({block:'nearest'})}
 const nameOf=id=>users.find(u=>u.id===id)?.name||msgs.find(m=>m.id===id)?.name||'?';
 function render(){$('list').replaceChildren();msgs.filter(m=>convOf(m)===peer).forEach(m=>add(m));ticks()}
 /* the people bar: tap a name for a private chat */
@@ -101,6 +112,8 @@ $('join').onsubmit=async e=>{e.preventDefault();const room=$('room').value,name=
   stream=new EventSource('/events?room='+encodeURIComponent(me.room)+'&token='+me.token);
   stream.addEventListener('history',e=>{msgs=JSON.parse(e.data);told={};$('note').textContent='';open(peer)});
   stream.addEventListener('msg',e=>{const m=JSON.parse(e.data);msgs.push(m);stopTyping(m.id);if(convOf(m)===peer){add(m,true);ticks();seen()}chips()});
+  stream.addEventListener('react',e=>{const d=JSON.parse(e.data),m=msgs.find(x=>x.n===d.n);if(!m)return;m.reactions=d.reactions;
+    const el=$('list').querySelector('[data-n="'+d.n+'"]');if(el)reactions(el,m)});
   stream.addEventListener('typing',e=>{const t=JSON.parse(e.data);stopTyping(t.id);typers.set(t.id,{name:t.name,conv:t.to?t.id:0,timer:setTimeout(()=>stopTyping(t.id),4000)});showTyping()});
   stream.addEventListener('reads',e=>{reads=JSON.parse(e.data);ticks();chips();seen()});
   stream.addEventListener('users',e=>{users=JSON.parse(e.data);if(peer)$('title').textContent='🔒 '+nameOf(peer);chips()});
@@ -119,6 +132,18 @@ async function sendFile(f,peer){if(f.size>8*1048576){$('note').textContent='Το
   try{const r=await fetch('/upload?'+new URLSearchParams({room:me.room,token:me.token,to:peer,name:f.name}),{method:'POST',body:f}),j=await r.json();if(!r.ok)throw Error(j.error);$('note').textContent=''}
   catch(e){$('note').textContent='Δεν στάλθηκε: '+e.message}}
 $('clip').onclick=()=>$('pick').click();
+/* pasted pictures: Ctrl+V / long press, or the 📋 button where the browser allows reading the clipboard */
+async function sendPasted(files){const to=peer;
+  if(!confirm('Να σταλεί η εικόνα '+(to?'ιδιωτικά στον/στην '+nameOf(to):'σε όλους')+';'))return;
+  for(const f of files){await sendFile(f,to);await new Promise(r=>setTimeout(r,700))}}
+addEventListener('paste',e=>{if($('chat').hidden)return;
+  const files=[...e.clipboardData.files].filter(f=>f.type.startsWith('image/'));
+  if(files.length){e.preventDefault();sendPasted(files)}}); // plain text pastes as usual
+if(navigator.clipboard?.read){$('paste').hidden=false;$('paste').onclick=async()=>{
+  try{const files=[];for(const item of await navigator.clipboard.read()){const type=item.types.find(t=>t.startsWith('image/'));
+      if(type)files.push(new File([await item.getType(type)],'εικόνα.'+type.split('/')[1],{type}))}
+    if(files.length)await sendPasted(files);else $('note').textContent='Δεν υπάρχει εικόνα στο πρόχειρο.'}
+  catch{$('note').textContent='Δεν επιτράπηκε η ανάγνωση του προχείρου.'}}}
 $('pick').onchange=async()=>{const list=[...$('pick').files];$('pick').value='';const to=peer;for(const f of list){await sendFile(f,to);await new Promise(r=>setTimeout(r,700))}};
 for(const t of ['😂','😎','😭','🔥','👏','❤️','Γεια! 👋','Πάμε! 🚀']){const b=document.createElement('button');b.type='button';b.textContent=t;b.onclick=()=>say(t);$('quick').append(b)}
 /* come straight back in after a reload or a tap on a notification */
