@@ -1,0 +1,17 @@
+{
+  "name": "mmChat",
+  "short_name": "mmChat",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b1c33",
+  "theme_color": "#6b3df5",
+  "lang": "el",
+  "icons": [
+    {
+      "src": "/icon.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
