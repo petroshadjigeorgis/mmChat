@@ -8,11 +8,13 @@ input,button{font:inherit;font-size:16px;border-radius:22px;border:1px solid #f7
 input{background:#fff;color:#111;min-width:0}button{cursor:pointer;border:0;font-weight:700;color:#241600;background:linear-gradient(135deg,#ffe58f,#f0b83c)}button:active{transform:scale(.93)}
 #chat{display:flex;flex-direction:column;height:min(760px,100dvh)}
 header{padding:12px 16px;background:linear-gradient(90deg,#e0245e,#6b3df5);display:flex;justify-content:space-between;gap:10px;align-items:center}
-header b{font-size:20px}header small{display:block;opacity:.9}
+header b{font-size:20px}header small{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}header small span{padding:2px 9px;border-radius:12px;background:#0005;font-size:12px}
 #list{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:8px}
 .m{align-self:flex-start;max-width:82%;padding:8px 13px;border-radius:4px 18px 18px 18px;background:var(--c);overflow-wrap:anywhere;animation:in .35s cubic-bezier(.2,1.6,.4,1)}
 .m.me{align-self:flex-end;border-radius:18px 4px 18px 18px;background:linear-gradient(135deg,#ffe58f,#f0b83c);color:#241600}
-.m small{display:block;font-size:11px;opacity:.8}.m.big{background:none;color:#fff;font-size:44px;line-height:1.2}
+.m small{display:block;font-size:11px;opacity:.8}.st{display:block;text-align:right;font-size:11px;margin-top:2px;opacity:.75}.st.seen{opacity:1;color:#0567c9;font-weight:700}.m.big .st{color:#ccc}.m.big .st.seen{color:#53bdeb}
+.m img{display:block;max-width:100%;max-height:260px;border-radius:10px;margin:4px 0}.m a{color:inherit;font-weight:700}#form #clip{background:#ffffff1c;color:#fff;padding:11px 14px}
+.m.big{background:none;color:#fff;font-size:44px;line-height:1.2}
 #quick{display:flex;flex-wrap:wrap;gap:6px;padding:6px 10px}#quick button{background:#ffffff1c;color:#fff;padding:5px 12px}
 #form{display:flex;gap:8px;padding:10px}#text{flex:1}
 #note{min-height:18px;text-align:center;color:#ffd1d1;font-size:13px}
@@ -22,26 +24,49 @@ header b{font-size:20px}header small{display:block;opacity:.9}
 </style></head><body>
 <form id="join" class="card"><h1>💬 mmChat</h1><input id="name" placeholder="Το όνομά σου" maxlength="20" required><input id="room" placeholder="Δωμάτιο (π.χ. parea)" maxlength="20" required><button>Μπες ▶</button><div id="err" role="alert"></div></form>
 <main id="chat" class="card" hidden><header><div><b>💬 mmChat · <span id="title"></span></b><small id="users"></small></div><button id="leave" type="button">Έξοδος</button></header>
-<div id="list"></div><div id="note" role="status"></div><div id="quick"></div><form id="form"><input id="text" maxlength="300" autocomplete="off" placeholder="Γράψε μήνυμα…"><button>Στείλε</button></form></main>
+<div id="list"></div><div id="note" role="status"></div><div id="quick"></div><form id="form"><button id="clip" type="button" aria-label="Στείλε φωτογραφία ή αρχείο">📎</button><input id="pick" type="file" multiple hidden><input id="text" maxlength="300" autocomplete="off" placeholder="Γράψε μήνυμα…"><button>Στείλε</button></form></main>
 <script>
-const $=id=>document.getElementById(id);let me,stream,last=0;
+const $=id=>document.getElementById(id);let me,stream,last=0,reads=[],told=0;
+/* ✓ = reached the server, ✓✓ = someone else has had it on screen */
+function ticks(){for(const el of document.querySelectorAll('.m.me')){const by=[...new Set(reads.filter(u=>u.id!==me.id&&u.n>=+el.dataset.n).map(u=>u.name))],s=el.querySelector('.st');
+  s.textContent=by.length?'✓✓ Διαβάστηκε: '+by.join(', '):'✓ Στάλθηκε';s.classList.toggle('seen',by.length>0)}}
+/* report as read only while this page is really being looked at */
+async function seen(){const l=$('list');if(!me||$('chat').hidden||document.visibilityState!=='visible'||!document.hasFocus()||l.scrollHeight-l.scrollTop-l.clientHeight>60||last<=told)return;
+  const n=last;told=n;try{await post('/read',{room:me.room,token:me.token,n})}catch{told=0}}
+addEventListener('focus',seen);document.addEventListener('visibilitychange',seen);
 const q=new URLSearchParams(location.search);$('room').value=q.get('room')||'';$('name').value=q.get('name')||'';
 async function post(url,data){const r=await fetch(url,{method:'POST',body:JSON.stringify(data)}),j=await r.json();if(!r.ok)throw Error(j.error);return j}
 function add(m,fresh){if(m.n<=last)return;last=m.n;const el=document.createElement('div'),who=document.createElement('small');
   el.className='m'+(m.id===me.id?' me':'');el.style.setProperty('--c',['#b8323a','#2460c4','#17804c','#b86a00','#7b3fb5'][m.id%5]);
   who.textContent=m.name+' · '+new Date(m.time).toLocaleTimeString('el-GR',{hour:'2-digit',minute:'2-digit'});el.append(who,m.text);
+  if(m.file){const a=document.createElement('a');a.href=m.file.url;a.target='_blank';a.rel='noopener';
+    if(m.file.image){const i=document.createElement('img');i.src=m.file.url;i.alt=m.file.name;i.onload=()=>{$('list').scrollTop=$('list').scrollHeight};a.append(i)}
+    else{a.download=m.file.name;a.textContent='📄 '+m.file.name+' ('+(m.file.size<1048576?Math.ceil(m.file.size/1024)+' KB':(m.file.size/1048576).toFixed(1)+' MB')+')'}
+    el.append(a)}
   if(/^(\p{Extended_Pictographic}|\uFE0F|\u200D|\s){1,8}$/u.test(m.text)){el.classList.add('big');
     if(fresh){const f=document.createElement('span');f.className='fly';f.textContent=m.text;f.style.left=10+Math.random()*70+'vw';document.body.append(f);setTimeout(()=>f.remove(),2300)}}
+  el.dataset.n=m.n;if(m.id===me.id){const s=document.createElement('span');s.className='st';el.append(s)}
   $('list').append(el);$('list').scrollTop=$('list').scrollHeight}
-async function say(text){try{await post('/send',{room:me.room,token:me.token,text});$('note').textContent='';return true}catch(e){$('note').textContent=e.message;return false}}
+function when(t){const d=new Date(t),time=d.toLocaleTimeString('el-GR',{hour:'2-digit',minute:'2-digit'});
+  return d.toDateString()===new Date().toDateString()?'σήμερα '+time:d.toLocaleDateString('el-GR',{day:'2-digit',month:'2-digit'})+' '+time}
+async function say(text){$('note').textContent='🕓 Αποστέλλεται…';try{await post('/send',{room:me.room,token:me.token,text});$('note').textContent='';return true}catch(e){$('note').textContent=e.message;return false}}
 $('join').onsubmit=async e=>{e.preventDefault();try{me=await post('/join',{name:$('name').value,room:$('room').value})}catch(x){$('err').textContent=x.message;return}
   $('join').hidden=true;$('chat').hidden=false;$('title').textContent=me.room;
   stream=new EventSource('/events?room='+encodeURIComponent(me.room)+'&token='+me.token);
-  stream.addEventListener('history',e=>{last=0;$('list').replaceChildren();JSON.parse(e.data).forEach(m=>add(m));$('note').textContent=''});
-  stream.addEventListener('msg',e=>add(JSON.parse(e.data),true));
-  stream.addEventListener('users',e=>{const u=JSON.parse(e.data);$('users').textContent='🟢 '+u.join(', ')});
+  stream.addEventListener('history',e=>{last=0;$('list').replaceChildren();JSON.parse(e.data).forEach(m=>add(m));told=0;ticks();seen();$('note').textContent=''});
+  stream.addEventListener('msg',e=>{add(JSON.parse(e.data),true);ticks();seen()});
+  stream.addEventListener('reads',e=>{reads=JSON.parse(e.data);ticks()});
+  stream.addEventListener('users',e=>{$('users').replaceChildren(...JSON.parse(e.data).sort((a,b)=>b.online-a.online||b.last-a.last).map(u=>{
+    const s=document.createElement('span');s.textContent=u.online?'🟢 '+u.name+' · online':'⚪ '+u.name+' · τελευταία φορά '+when(u.last);return s}))});
   stream.onerror=()=>{$('note').textContent='Χάθηκε η σύνδεση. Αν δεν επανέλθει, πάτα Έξοδος και ξαναμπές.'}};
 $('form').onsubmit=async e=>{e.preventDefault();const t=$('text').value.trim();if(t&&await say(t))$('text').value=''};
 $('leave').onclick=()=>{stream.close();$('chat').hidden=true;$('join').hidden=false};
+$('list').onscroll=seen;
+async function sendFile(f){if(f.size>8*1048576){$('note').textContent='Το «'+f.name+'» είναι πάνω από 8 MB';return}
+  $('note').textContent='🕓 Ανεβαίνει: '+f.name+'…';
+  try{const r=await fetch('/upload?'+new URLSearchParams({room:me.room,token:me.token,name:f.name}),{method:'POST',body:f}),j=await r.json();if(!r.ok)throw Error(j.error);$('note').textContent=''}
+  catch(e){$('note').textContent='Δεν στάλθηκε: '+e.message}}
+$('clip').onclick=()=>$('pick').click();
+$('pick').onchange=async()=>{const list=[...$('pick').files];$('pick').value='';for(const f of list){await sendFile(f);await new Promise(r=>setTimeout(r,700))}};
 for(const t of ['😂','😎','😭','🔥','👏','❤️','Γεια! 👋','Πάμε! 🚀']){const b=document.createElement('button');b.type='button';b.textContent=t;b.onclick=()=>say(t);$('quick').append(b)}
 </script></body></html>
