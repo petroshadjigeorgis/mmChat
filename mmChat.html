@@ -19,6 +19,11 @@ header b{font-size:20px}header>span{flex:none}header>span button{font-size:13px;
 #form{display:flex;gap:8px;padding:10px}#text{flex:1}
 #form #clip,#form #paste{flex:none}.m{cursor:pointer}.r:not(:empty),.pick{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
 .m .r button,.m .pick button{font-size:14px;line-height:1.3;padding:2px 8px;font-weight:400;background:#0006;color:#fff}.m .r button.on{background:#fff;color:#241600;font-weight:700}.m .pick button{font-size:20px}
+#form{gap:5px;padding:8px}#form #clip,#form #paste,#form #smile{flex:none;padding:10px;background:#ffffff1c;color:#fff}#form button[type=submit]{padding:10px 12px}
+dialog{width:min(420px,94vw);height:min(440px,70dvh);padding:0;border:2px solid #f7dc8b;border-radius:18px;background:#0d1f3a;color:#fff;margin:auto auto 80px}dialog[open]{display:flex;flex-direction:column}dialog::backdrop{background:#0007}
+#tabs{display:flex;gap:6px;padding:8px}#tabs button{padding:5px 14px;background:#ffffff1c;color:#fff}#tabs button.on{background:#f7dc8b;color:#241600}#tabs #close{margin-left:auto}
+#emojis,#gifs{flex:1;overflow-y:auto;padding:0 8px 8px}#emojis h4{margin:8px 4px 2px;font-size:12px;opacity:.7}#emojis div{display:grid;grid-template-columns:repeat(8,1fr)}#emojis button{background:none;border-radius:8px;padding:4px 0;font-size:24px}
+#q{width:100%;margin-bottom:8px}#found{columns:2;column-gap:6px}#found img{width:100%;border-radius:8px;margin-bottom:6px;cursor:pointer;display:block}#gifs small{display:block;text-align:center;opacity:.7}
 #note{min-height:18px;text-align:center;color:#ffd1d1;font-size:13px}
 .fly{position:fixed;bottom:60px;font-size:54px;pointer-events:none;animation:fly 2.2s ease-out forwards}
 @keyframes in{from{opacity:0;transform:translateY(14px) scale(.85)}}@keyframes fly{to{transform:translateY(-70vh) rotate(25deg) scale(1.5);opacity:0}}
@@ -26,7 +31,9 @@ header b{font-size:20px}header>span{flex:none}header>span button{font-size:13px;
 </style></head><body>
 <form id="join" class="card"><h1>💬 mmChat</h1><input id="name" placeholder="Το όνομά σου" maxlength="20" required><input id="room" placeholder="Δωμάτιο (π.χ. parea)" maxlength="20" required><button>Μπες ▶</button><div id="err" role="alert"></div></form>
 <main id="chat" class="card" hidden><header><div><b>💬 mmChat · <span id="title"></span></b><small id="users"></small></div><span><button id="bell" type="button">🔔 Ειδοποιήσεις</button> <button id="leave" type="button">Έξοδος</button></span></header>
-<div id="list"></div><div id="typing" aria-live="polite"></div><div id="note" role="status"></div><div id="quick"></div><form id="form"><button id="clip" type="button" aria-label="Στείλε φωτογραφία ή αρχείο">📎</button><input id="pick" type="file" multiple hidden><button id="paste" type="button" aria-label="Επικόλληση εικόνας" hidden>📋</button><input id="text" maxlength="300" autocomplete="off" placeholder="Γράψε μήνυμα…"><button>Στείλε</button></form></main>
+<div id="list"></div><div id="typing" aria-live="polite"></div><div id="note" role="status"></div><div id="quick"></div><form id="form"><button id="clip" type="button" aria-label="Στείλε φωτογραφία ή αρχείο">📎</button><input id="pick" type="file" multiple hidden><button id="paste" type="button" aria-label="Επικόλληση εικόνας" hidden>📋</button><button id="smile" type="button" aria-label="Emoji και GIF">😀</button><input id="text" maxlength="300" autocomplete="off" placeholder="Γράψε μήνυμα…"><button type="submit">Στείλε</button></form></main>
+<dialog id="more"><div id="tabs"><button type="button" id="tabE" class="on">Emoji</button><button type="button" id="tabG">GIF</button><button type="button" id="close" aria-label="Κλείσιμο">✕</button></div>
+<div id="emojis"></div><div id="gifs" hidden><input id="q" autocomplete="off" placeholder="Αναζήτηση GIF…"><div id="found"></div><small id="gifnote"></small><small>Powered by GIPHY</small></div></dialog>
 <script>
 const $=id=>document.getElementById(id);let me,stream,msgs=[],users=[],reads={all:[],dm:{},own:{}},peer=0,told={},typers=new Map(),typed=0;
 /* peer = 0 is the whole room, otherwise the id of the person in a private chat */
@@ -52,6 +59,7 @@ async function post(url,data){const r=await fetch(url,{method:'POST',body:JSON.s
 function add(m,fresh){const el=document.createElement('div'),who=document.createElement('small');
   el.className='m'+(m.id===me.id?' me':'');el.style.setProperty('--c',['#b8323a','#2460c4','#17804c','#b86a00','#7b3fb5'][m.id%5]);
   who.textContent=m.name+' · '+new Date(m.time).toLocaleTimeString('el-GR',{hour:'2-digit',minute:'2-digit'});el.append(who,m.text);
+  if(m.gif){const i=document.createElement('img');i.src=m.gif;i.alt='GIF';i.onload=()=>{$('list').scrollTop=$('list').scrollHeight};el.append(i)}
   if(m.file){const a=document.createElement('a');a.href=m.file.url;a.target='_blank';a.rel='noopener';
     if(m.file.image){const i=document.createElement('img');i.src=m.file.url;i.alt=m.file.name;i.onload=()=>{$('list').scrollTop=$('list').scrollHeight};a.append(i)}
     else{a.download=m.file.name;a.textContent='📄 '+m.file.name+' ('+(m.file.size<1048576?Math.ceil(m.file.size/1024)+' KB':(m.file.size/1048576).toFixed(1)+' MB')+')'}
@@ -68,7 +76,7 @@ const reactButton=(m,emoji,label)=>{const b=document.createElement('button');b.t
 function reactions(el,m){el.querySelector('.r').replaceChildren(...Object.entries(m.reactions||{}).map(([emoji,ids])=>{
   const b=reactButton(m,emoji,emoji+' '+ids.length);b.title=ids.map(id=>id===me.id?me.name:nameOf(id)).join(', ');if(ids.includes(me.id))b.className='on';return b}))}
 function picker(el,m){const open=el.querySelector('.pick');document.querySelector('.pick')?.remove();if(open)return;
-  const p=document.createElement('div');p.className='pick';p.append(...['👍','❤️','😂','😮','😢','🔥'].map(e=>reactButton(m,e,e)));el.append(p);p.scrollIntoView({block:'nearest'})}
+  const p=document.createElement('div');p.className='pick';p.append(...['👍','❤️','😂','😮','😢','🔥','👏','🎉','😍','🤔','🙏','👎'].map(e=>reactButton(m,e,e)));el.append(p);p.scrollIntoView({block:'nearest'})}
 const nameOf=id=>users.find(u=>u.id===id)?.name||msgs.find(m=>m.id===id)?.name||'?';
 function render(){$('list').replaceChildren();msgs.filter(m=>convOf(m)===peer).forEach(m=>add(m));ticks()}
 /* the people bar: tap a name for a private chat */
@@ -146,6 +154,32 @@ if(navigator.clipboard?.read){$('paste').hidden=false;$('paste').onclick=async()
   catch{$('note').textContent='Δεν επιτράπηκε η ανάγνωση του προχείρου.'}}}
 $('pick').onchange=async()=>{const list=[...$('pick').files];$('pick').value='';const to=peer;for(const f of list){await sendFile(f,to);await new Promise(r=>setTimeout(r,700))}};
 for(const t of ['😂','😎','😭','🔥','👏','❤️','Γεια! 👋','Πάμε! 🚀']){const b=document.createElement('button');b.type='button';b.textContent=t;b.onclick=()=>say(t);$('quick').append(b)}
+/* 😀 window: emojis go into the message box, a GIF is sent at once */
+const EMOJI={'Πρόσωπα':'😀 😃 😄 😁 😆 😅 🤣 😂 🙂 😉 😊 😇 🥰 😍 🤩 😘 😋 😛 😜 🤪 🤗 🤭 🤫 🤔 🤨 😐 😶 😏 🙄 😬 😌 😴 🤤 😷 🤒 🤢 🥵 🥶 🥳 😎 🤓 😕 😟 😮 😲 🥺 😢 😭 😱 😤 😡',
+  'Χέρια':'👍 👎 👌 🤌 ✌️ 🤞 🤟 🤘 👈 👉 👆 👇 ☝️ 👋 🤚 ✋ 👏 🙌 🤲 🙏 🤝 💪',
+  'Καρδιές':'❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ❣️ 💕 💞 💓 💗 💖 💘 💝 💯',
+  'Ζώα & φύση':'🐶 🐱 🐭 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🐔 🐧 🐦 🦋 🐢 🐬 🌸 🌹 🌻 🌲 🌴 🌞 🌙 ⭐ 🌈 ❄️',
+  'Φαγητό':'🍏 🍎 🍌 🍉 🍇 🍓 🍒 🍑 🥑 🍅 🍔 🍟 🍕 🌭 🌮 🥙 🥗 🍝 🍣 🍦 🍩 🍪 🎂 🍫 ☕ 🍺 🍻 🥂 🍷 🍹',
+  'Διάφορα':'🎉 🎊 🎁 🎈 🎄 🎅 ⚽ 🏀 🎮 🎵 🎶 🚗 ✈️ 🚀 🏖️ 🏠 📱 💻 📷 💡 ⏰ 💰 ✅ ❌ ❓ ❗ 🔥 ✨ 💥 👀'};
+for(const[title,list]of Object.entries(EMOJI)){const h=document.createElement('h4'),g=document.createElement('div');h.textContent=title;
+  for(const e of list.split(' ')){const b=document.createElement('button');b.type='button';b.textContent=e;
+    b.onclick=()=>{const t=$('text');if(t.value.length+e.length<=300)t.setRangeText(e,t.selectionStart,t.selectionEnd,'end')};g.append(b)}
+  $('emojis').append(h,g)}
+let giphy,wait,asked=0;
+async function findGifs(){const q=$('q').value.trim(),mine=++asked,note=t=>$('gifnote').textContent=t;
+  try{giphy=giphy??(await (await fetch('/config')).json()).giphy;
+    if(!giphy)return note('Τα GIF δεν έχουν ρυθμιστεί: ο διαχειριστής χρειάζεται GIPHY_KEY.');
+    note('Φορτώνει…');const r=await fetch('https://api.giphy.com/v1/gifs/'+(q?'search':'trending')+'?'+new URLSearchParams({api_key:giphy,limit:20,rating:'pg-13',...(q&&{q})}));
+    if(!r.ok)throw Error(r.status===429?'Πολλές αναζητήσεις, δοκίμασε αργότερα':'GIPHY '+r.status);
+    const{data}=await r.json();if(mine!==asked)return;note(data.length?'':'Δεν βρέθηκε τίποτα.');
+    $('found').replaceChildren(...data.map(g=>{const i=document.createElement('img');i.src=g.images.fixed_width.url;i.alt=g.title||'GIF';i.loading='lazy';
+      i.onclick=async()=>{$('more').close();try{await post('/send',{room:me.room,token:me.token,to:peer,gif:g.images.fixed_width.url})}catch(e){$('note').textContent=e.message}};return i}))}
+  catch(e){note('Δεν φόρτωσαν τα GIF: '+e.message)}}
+function tab(gif){$('emojis').hidden=gif;$('gifs').hidden=!gif;$('tabE').className=gif?'':'on';$('tabG').className=gif?'on':'';if(gif)findGifs()}
+$('smile').onclick=()=>{tab(false);$('more').showModal();$('close').focus()};
+$('tabE').onclick=()=>tab(false);$('tabG').onclick=()=>tab(true);$('close').onclick=()=>$('more').close();
+$('more').onclick=e=>{if(e.target===$('more'))$('more').close()};
+$('q').oninput=()=>{clearTimeout(wait);wait=setTimeout(findGifs,500)};
 /* come straight back in after a reload or a tap on a notification */
 if($('room').value&&$('name').value&&store.get(key($('room').value,$('name').value))&&(q.get('room')||prev?.in))$('join').requestSubmit();
 </script></body></html>

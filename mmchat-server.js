@@ -56,7 +56,7 @@ async function push(u,payload){
   catch(e){console.error('push failed',e.message)}}
 function notify(room,r,m){
   const from=[...r.users.values()].find(u=>u.id===m.id);
-  const data={room,from:m.id,private:!!m.to,name:m.name,text:(m.text||'📎 '+m.file.name).slice(0,150)};
+  const data={room,from:m.id,private:!!m.to,name:m.name,text:(m.text||(m.gif?'GIF':'📎 '+m.file.name)).slice(0,150)};
   for(const u of r.users.values())if(u.sub&&(!m.to||u.id===m.to)&&u!==from&&u.sub.endpoint!==from?.sub?.endpoint)push(u,JSON.stringify({...data,to:u.name}))}
 /* only real pictures are shown in the page; everything else is a download, so an uploaded file can never run here */
 const imageType=b=>b.subarray(0,4).toString('hex')==='89504e47'?'image/png':b.subarray(0,3).toString('hex')==='ffd8ff'?'image/jpeg':b.subarray(0,4).toString()==='GIF8'?'image/gif':b.subarray(8,12).toString()==='WEBP'?'image/webp':null;
@@ -80,12 +80,14 @@ function upload(req,res,url){
     let own=0;for(const f of files.values())if(f.ip===ip)own+=f.size;
     for(const[old,f]of files){if(own<=MAX_MINE)break;if(f.ip===ip){own-=f.size;drop(old)}}for(const old of files.keys()){if(used<=MAX_ALL)break;drop(old)}
     post(r,u,'',{url:'/file/'+id,name,size,image:!!type},to);send(res,200,{ok:true})})}
-const REACTIONS=['👍','❤️','😂','😮','😢','🔥'];
+const REACTIONS=['👍','❤️','😂','😮','😢','🔥','👏','🎉','😍','🤔','🙏','👎'];
+/* only GIF addresses from GIPHY may be sent as a GIF */
+const isGif=v=>typeof v==='string'&&v.length<500&&/^https:\/\/(media\d*|i)\.giphy\.com\/[\w\-./]+(\?[\w\-.=&%]*)?$/.test(v);
 /* to = 0 for the whole room, a user id for a private message; null if there is no such user */
 const target=(r,u,v)=>{const to=Number(v)||0;return !to||(to!==u.id&&[...r.users.values()].some(o=>o.id===to))?to:null};
 const mine=(m,id)=>!m.to||m.to===id||m.id===id; // may this user see the message?
 const conv=m=>m.to?Math.min(m.id,m.to)+'-'+Math.max(m.id,m.to):'all';
-function post(r,u,text,file,to){const m={n:++r.seq,id:u.id,name:u.name,text,file,to:to||undefined,time:Date.now()};r.messages.push(m);
+function post(r,u,text,file,to,gif){const m={n:++r.seq,id:u.id,name:u.name,text,file,gif,to:to||undefined,time:Date.now()};r.messages.push(m);
   for(const[name,room]of rooms)if(room===r)notify(name,r,m);
   const same=r.messages.filter(x=>conv(x)===conv(m)); // the last 100 of each conversation are kept
   if(same.length>100){const old=same[0];r.messages.splice(r.messages.indexOf(old),1);if(old.file)drop(old.file.url.slice(6))}
@@ -112,6 +114,7 @@ http.createServer((req,res)=>{
   if(req.method==='GET'&&url.pathname==='/icon.png'){res.writeHead(200,{'Content-Type':'image/png'});return fs.createReadStream(path.join(__dirname,'icon.png')).pipe(res)}
   if(req.method==='GET'&&url.pathname==='/manifest.webmanifest'){res.writeHead(200,{'Content-Type':'application/manifest+json'});
     return res.end(JSON.stringify({name:'mmChat',short_name:'mmChat',start_url:'/',display:'standalone',background_color:'#0b1c33',theme_color:'#0b1c33',icons:[{src:'/icon.png',sizes:'192x192',type:'image/png'}]}))}
+  if(req.method==='GET'&&url.pathname==='/config')return send(res,200,{giphy:process.env.GIPHY_KEY||''}); // GIPHY keys are used from the browser
   if(req.method==='GET'&&url.pathname==='/key')return send(res,200,{key:PUBLIC});
   if(req.method==='GET'&&url.pathname==='/events'){
     const r=rooms.get(url.searchParams.get('room')),u=r?.users.get(url.searchParams.get('token'));
@@ -149,12 +152,12 @@ http.createServer((req,res)=>{
       if(!pushHost(s?.endpoint)||un(String(s.keys?.p256dh)).length!==65||un(String(s.keys?.auth)).length!==16)return send(res,400,{error:'Λάθος συνδρομή ειδοποιήσεων'});
       for(const o of r.users.values())if(o.sub?.endpoint===s.endpoint)delete o.sub; // one user per device in a room
       u.sub={endpoint:s.endpoint,keys:{p256dh:s.keys.p256dh,auth:s.keys.auth}};save();return send(res,200,{ok:true})}
-    if(url.pathname==='/send'){const r=rooms.get(room),u=r?.users.get(a.token),text=clean(a.text,300);
+    if(url.pathname==='/send'){const r=rooms.get(room),u=r?.users.get(a.token),gif=isGif(a.gif)?a.gif:undefined,text=gif?'':clean(a.text,300);
       if(!u)return send(res,403,{error:'Μπες ξανά στο δωμάτιο'});
-      if(!text)return send(res,400,{error:'Άδειο μήνυμα'});
+      if(!text&&!gif)return send(res,400,{error:'Άδειο μήνυμα'});
       const to=target(r,u,a.to);if(to===null)return send(res,400,{error:'Άγνωστος παραλήπτης'});
       if(Date.now()-u.at<600)return send(res,429,{error:'Πολύ γρήγορα!'});u.at=Date.now();
-      post(r,u,text,undefined,to);return send(res,200,{ok:true})}
+      post(r,u,text,undefined,to,gif);return send(res,200,{ok:true})}
     if(url.pathname==='/react'){const r=rooms.get(room),u=r?.users.get(a.token);
       if(!u)return send(res,403,{error:'Μπες ξανά στο δωμάτιο'});
       const m=r.messages.find(x=>x.n===a.n);
