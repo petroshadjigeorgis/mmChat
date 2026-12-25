@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: mmchat
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm install
+    startCommand: node mmchat-server.js
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
