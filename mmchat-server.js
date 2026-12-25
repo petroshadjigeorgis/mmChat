@@ -56,7 +56,7 @@ async function push(u,payload){
   catch(e){console.error('push failed',e.message)}}
 function notify(room,r,m){
   const from=[...r.users.values()].find(u=>u.id===m.id);
-  const data={room,from:m.id,private:!!m.to,name:m.name,text:(m.text||(m.gif?'GIF':'📎 '+m.file.name)).slice(0,150)};
+  const data={room,n:m.n,from:m.id,private:!!m.to,name:m.name,text:(m.text||(m.gif?'GIF':'📎 '+m.file.name)).slice(0,150)};
   for(const u of r.users.values())if(u.sub&&(!m.to||u.id===m.to)&&u!==from&&u.sub.endpoint!==from?.sub?.endpoint)push(u,JSON.stringify({...data,to:u.name}))}
 /* only real pictures are shown in the page; everything else is a download, so an uploaded file can never run here */
 const imageType=b=>b.subarray(0,4).toString('hex')==='89504e47'?'image/png':b.subarray(0,3).toString('hex')==='ffd8ff'?'image/jpeg':b.subarray(0,4).toString()==='GIF8'?'image/gif':b.subarray(8,12).toString()==='WEBP'?'image/webp':null;
@@ -124,7 +124,7 @@ http.createServer((req,res)=>{
     return req.on('close',()=>{r.clients.delete(res);u.last=Date.now();save();online(r)})}
   if(req.method==='GET'&&url.pathname.startsWith('/file/')){const f=files.get(url.pathname.slice(6));
     if(!f)return send(res,404,{error:'Το αρχείο δεν υπάρχει πια'});
-    res.writeHead(200,{'Content-Type':f.type||'application/octet-stream','X-Content-Type-Options':'nosniff','Content-Disposition':(f.type?'inline':'attachment')+"; filename*=UTF-8''"+encodeURIComponent(f.name).replace(/['()*]/g,'_')});
+    res.writeHead(200,{'Cache-Control':'no-store','Content-Type':f.type||'application/octet-stream','X-Content-Type-Options':'nosniff','Content-Disposition':(f.type?'inline':'attachment')+"; filename*=UTF-8''"+encodeURIComponent(f.name).replace(/['()*]/g,'_')});
     return fs.createReadStream(path.join(FILES,url.pathname.slice(6))).on('error',()=>res.destroy()).pipe(res)}
   if(req.method==='POST'&&url.pathname==='/upload')return upload(req,res,url);
   if(req.method!=='POST')return send(res,404,{error:'Δεν βρέθηκε'});
@@ -168,6 +168,16 @@ http.createServer((req,res)=>{
       for(const e in all){all[e]=all[e].filter(id=>id!==u.id);if(!all[e].length)delete all[e]}
       if(!had)(all[a.emoji]=all[a.emoji]||[]).push(u.id);
       m.reactions=all;save();emit(r,'react',{n:m.n,reactions:all},o=>mine(m,o.id));return send(res,200,{ok:true})}
+    if(url.pathname==='/delete'){const r=rooms.get(room),u=r?.users.get(a.token);
+      if(!u)return send(res,403,{error:'Μπες ξανά στο δωμάτιο'});
+      const i=r.messages.findIndex(x=>x.n===a.n),m=r.messages[i];
+      if(!m||m.id!==u.id)return send(res,403,{error:'Μπορείς να διαγράψεις μόνο δικά σου μηνύματα'});
+      r.messages.splice(i,1);if(m.file)drop(m.file.url.slice(6));save();
+      emit(r,'delete',{n:m.n},o=>mine(m,o.id));
+      // also take the text out of notifications already on the recipients' phones
+      const gone=JSON.stringify({room,n:m.n,from:m.id,private:!!m.to,deleted:true});
+      for(const o of r.users.values())if(o.sub&&o!==u&&(!m.to||o.id===m.to)&&o.sub.endpoint!==u.sub?.endpoint)push(o,gone);
+      return send(res,200,{ok:true})}
     if(url.pathname==='/typing'){const r=rooms.get(room),u=r?.users.get(a.token);
       if(!u)return send(res,403,{error:'Μπες ξανά στο δωμάτιο'});
       const to=target(r,u,a.to);if(to===null)return send(res,400,{error:'Άγνωστος παραλήπτης'});

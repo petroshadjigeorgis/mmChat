@@ -76,7 +76,11 @@ const reactButton=(m,emoji,label)=>{const b=document.createElement('button');b.t
 function reactions(el,m){el.querySelector('.r').replaceChildren(...Object.entries(m.reactions||{}).map(([emoji,ids])=>{
   const b=reactButton(m,emoji,emoji+' '+ids.length);b.title=ids.map(id=>id===me.id?me.name:nameOf(id)).join(', ');if(ids.includes(me.id))b.className='on';return b}))}
 function picker(el,m){const open=el.querySelector('.pick');document.querySelector('.pick')?.remove();if(open)return;
-  const p=document.createElement('div');p.className='pick';p.append(...['👍','❤️','😂','😮','😢','🔥','👏','🎉','😍','🤔','🙏','👎'].map(e=>reactButton(m,e,e)));el.append(p);p.scrollIntoView({block:'nearest'})}
+  const p=document.createElement('div');p.className='pick';p.append(...['👍','❤️','😂','😮','😢','🔥','👏','🎉','😍','🤔','🙏','👎'].map(e=>reactButton(m,e,e)));
+  if(m.id===me.id){const d=document.createElement('button');d.type='button';d.textContent='🗑 Διαγραφή';
+    d.onclick=async e=>{e.stopPropagation();if(!confirm('Να διαγραφεί το μήνυμα για όλους;'))return;
+      try{await post('/delete',{room:me.room,token:me.token,n:m.n})}catch(x){$('note').textContent=x.message}};p.append(d)}
+  el.append(p);p.scrollIntoView({block:'nearest'})}
 const nameOf=id=>users.find(u=>u.id===id)?.name||msgs.find(m=>m.id===id)?.name||'?';
 function render(){$('list').replaceChildren();msgs.filter(m=>convOf(m)===peer).forEach(m=>add(m));ticks()}
 /* the people bar: tap a name for a private chat */
@@ -122,6 +126,7 @@ $('join').onsubmit=async e=>{e.preventDefault();const room=$('room').value,name=
   stream.addEventListener('msg',e=>{const m=JSON.parse(e.data);msgs.push(m);stopTyping(m.id);if(convOf(m)===peer){add(m,true);ticks();seen()}chips()});
   stream.addEventListener('react',e=>{const d=JSON.parse(e.data),m=msgs.find(x=>x.n===d.n);if(!m)return;m.reactions=d.reactions;
     const el=$('list').querySelector('[data-n="'+d.n+'"]');if(el)reactions(el,m)});
+  stream.addEventListener('delete',e=>{const{n}=JSON.parse(e.data);msgs=msgs.filter(m=>m.n!==n);$('list').querySelector('[data-n="'+n+'"]')?.remove();chips()});
   stream.addEventListener('typing',e=>{const t=JSON.parse(e.data);stopTyping(t.id);typers.set(t.id,{name:t.name,conv:t.to?t.id:0,timer:setTimeout(()=>stopTyping(t.id),4000)});showTyping()});
   stream.addEventListener('reads',e=>{reads=JSON.parse(e.data);ticks();chips();seen()});
   stream.addEventListener('users',e=>{users=JSON.parse(e.data);if(peer)$('title').textContent='🔒 '+nameOf(peer);chips()});
