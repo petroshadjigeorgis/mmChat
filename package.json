@@ -2,11 +2,7 @@
   "name": "mmchat",
   "version": "1.0.0",
   "private": true,
-  "description": "mmChat: small Greek chat rooms with a Node server and no dependencies",
-  "scripts": {
-    "start": "node mmchat-server.js"
-  },
-  "engines": {
-    "node": ">=20"
-  }
+  "main": "mmchat-server.js",
+  "scripts": { "start": "node mmchat-server.js" },
+  "engines": { "node": ">=20" }
 }

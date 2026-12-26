@@ -1,19 +1,23 @@
 # mmChat
 
-Small Greek chat rooms. No dependencies.
+Files (keep them in one folder, keep the names exactly, including the capital C in mmChat.html):
+mmchat-server.js, mmChat.html, sw.js, icon.png, package.json
 
-## Run locally
+Start:  npm start      (Node 18 or newer, nothing to install)
 
-Requires Node.js 20+.
+Host settings
+- Start command: npm start
+- The app uses the PORT the host gives it (3001 otherwise)
+- A permanent disk, with DATA_DIR pointing to it, e.g. DATA_DIR=/var/data
+  Without it, users and messages are lost at every redeploy or restart.
+- HTTPS address
+- Run one instance only
 
-```sh
-node mmchat-server.js
-```
+Environment variables
+- DATA_DIR    where users, messages and files are saved (default: ./data)
+- KEY_SUFFIX  end of the daily key (default: lol7). Key = ddmm + suffix, Greek time
+- CONTACT     mailto:you@yourdomain.com (sent to the notification services)
+- GIPHY_KEY   optional, for GIF search
+- TRUST_PROXY 1 when the host puts a proxy in front (most app hosts do)
 
-Open http://localhost:3001. Enter a name and a room, then share the room name with others.
-
-## Deploy
-
-GitHub stores the code. Live chat needs the Node server, so GitHub Pages cannot host it. `render.yaml` is a Render web service: build `npm install`, start `node mmchat-server.js`, listen on `process.env.PORT`.
-
-Rooms stay in memory and reset if the service restarts or the free instance sleeps.
+Never upload or share the data folder publicly.

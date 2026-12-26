@@ -21,7 +21,7 @@ setInterval(()=>{for(const[k,l]of hits)if(Date.now()-l[l.length-1]>3600000)hits.
 const drop=id=>{const f=files.get(id);if(f){used-=f.size;files.delete(id);fs.rmSync(path.join(FILES,id),{force:true})}};
 
 /* ---- one chat for two people, opened with a key that changes every day: ddmm + suffix ---- */
-const ROOM='mm',SEATS=2,SUFFIX=(process.env.KEY_SUFFIX||'mm').toLowerCase(),KEY_TZ=process.env.KEY_TZ||'Europe/Athens';
+const ROOM='mm',SEATS=2,SUFFIX=(process.env.KEY_SUFFIX||'lol7').toLowerCase(),KEY_TZ=process.env.KEY_TZ||'Europe/Athens';
 const todayKey=()=>{const p=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:KEY_TZ,day:'2-digit',month:'2-digit'}).formatToParts(new Date()).map(x=>[x.type,x.value]));return p.day+p.month+SUFFIX};
 
 /* ---- saving ---- */
