@@ -78,7 +78,8 @@ function upload(req,res,url){
   busy.set(ip,(busy.get(ip)||0)+1);res.on('close',()=>{const n=busy.get(ip)-1;n?busy.set(ip,n):busy.delete(ip)});
   const parts=[];let size=0;
   req.on('data',d=>{size+=d.length;if(size>MAX_VIDEO)req.destroy();else parts.push(d)});
-  req.on('end',()=>{if(!size)return send(res,400,{error:'Άδειο αρχείο'});
+  req.on('end',()=>{if(!r.users.has(url.searchParams.get('token')))return send(res,403,{error:'Μπες ξανά στο δωμάτιο'});
+    if(!size)return send(res,400,{error:'Άδειο αρχείο'});
     if(Date.now()-u.at<600)return send(res,429,{error:'Πολύ γρήγορα!'});u.at=Date.now();
     const data=Buffer.concat(parts),id=crypto.randomBytes(18).toString('hex'),name=clean(url.searchParams.get('name'),80)||'αρχείο';
     const mp4=data.subarray(4,8).toString()==='ftyp',webm=data.subarray(0,4).toString('hex')==='1a45dfa3';
@@ -198,6 +199,16 @@ http.createServer((req,res)=>{
       // also take the text out of notifications already on the recipients' phones
       const gone=JSON.stringify({room,n:m.n,from:m.id,private:!!m.to,deleted:true});
       for(const o of r.users.values())if(o.sub&&o!==u&&(!m.to||o.id===m.to)&&o.sub.endpoint!==u.sub?.endpoint)push(o,gone);
+      return send(res,200,{ok:true})}
+    if(url.pathname==='/wipe'){const r=rooms.get(room),u=r?.users.get(a.token),ip=who(req);
+      if(!u)return send(res,403,{error:'Μπες ξανά στο δωμάτιο'});
+      const fails=(hits.get('key:'+ip)||[]).filter(t=>Date.now()-t<600000);
+      if(fails.length>=5)return send(res,429,{error:'Πολλά λάθος κλειδιά. Περίμενε 10 λεπτά.'});
+      if(clean(a.key,60).toLowerCase()!==todayKey()){hits.set('key:'+ip,[...fails,Date.now()]);return send(res,403,{error:'Λάθος κλειδί'})}
+      // everything goes: messages, uploads, registrations and notification subscriptions
+      for(const old of rooms.values()){emit(old,'wiped',{});for(const c of old.clients.keys())c.end();old.clients.clear();old.users.clear();old.messages.length=0}
+      rooms.clear();files.clear();used=0;
+      fs.rmSync(FILES,{recursive:true,force:true});fs.mkdirSync(FILES,{recursive:true});write();
       return send(res,200,{ok:true})}
     if(url.pathname==='/typing'){const r=rooms.get(room),u=r?.users.get(a.token);
       if(!u)return send(res,403,{error:'Μπες ξανά στο δωμάτιο'});
