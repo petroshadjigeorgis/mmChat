@@ -8,7 +8,7 @@ const MAX_FILE=8*1024*1024,MAX_VIDEO=25*1024*1024,MAX_ALL=500*1024*1024,files=ne
 let used=0;
 
 /* ---- limits, per person (internet address) ---- */
-const MAX_NAMES=Number(process.env.MAX_NAMES)||3; // users one person can create in a room
+const MAX_NAMES=Number(process.env.MAX_NAMES)||6; // users one person can create in a room
 const MAX_MINE=100*1024*1024,IDLE=30*24*3600*1000,hits=new Map(),busy=new Map();
 /* behind a tunnel or proxy the real address is the last one in X-Forwarded-For; it is only believed from this machine, or with TRUST_PROXY=1 */
 const who=req=>{let ip=req.socket.remoteAddress||'';const f=req.headers['x-forwarded-for'];
@@ -20,8 +20,8 @@ function tooMany(key,max,ms){const now=Date.now(),list=(hits.get(key)||[]).filte
 setInterval(()=>{for(const[k,l]of hits)if(Date.now()-l[l.length-1]>3600000)hits.delete(k)},600000);
 const drop=id=>{const f=files.get(id);if(f){used-=f.size;files.delete(id);fs.rmSync(path.join(FILES,id),{force:true})}};
 
-/* ---- one chat for two people, opened with a key that changes every day: ddmm + suffix ---- */
-const ROOM='mm',SEATS=2,SUFFIX=(process.env.KEY_SUFFIX||'lol7').toLowerCase(),KEY_TZ=process.env.KEY_TZ||'Europe/Athens';
+/* ---- one chat for a few people, opened with a key that changes every day: ddmm + suffix ---- */
+const ROOM='mm',SEATS=6,SUFFIX=(process.env.KEY_SUFFIX||'lol7').toLowerCase(),KEY_TZ=process.env.KEY_TZ||'Europe/Athens';
 const todayKey=()=>{const p=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:KEY_TZ,day:'2-digit',month:'2-digit'}).formatToParts(new Date()).map(x=>[x.type,x.value]));return p.day+p.month+SUFFIX};
 
 /* ---- saving ---- */
@@ -165,7 +165,7 @@ http.createServer((req,res)=>{
       // names unused for 30 days no longer count against the limit
       const count=[...r.users.values()].filter(o=>o.ip===ip&&Date.now()-(o.last||0)<IDLE).length;
       if(count>=MAX_NAMES)return send(res,429,{error:'Έχεις ήδη '+MAX_NAMES+' χρήστες σε αυτό το δωμάτιο'});
-      if(r.users.size>=SEATS)return send(res,403,{error:'Το chat είναι μόνο για 2 άτομα και είναι ήδη πλήρες'});
+      if(r.users.size>=SEATS)return send(res,403,{error:'Το chat είναι πλήρες (έως '+SEATS+' συνδέσεις)'});
       const token=crypto.randomBytes(18).toString('hex'),id=r.users.size+1;r.users.set(token,{id,name,at:0,ip,last:Date.now()});save();
       return send(res,200,{room,token,id,name})}
     if(url.pathname==='/subscribe'){const r=rooms.get(room),u=r?.users.get(a.token),s=a.sub;
