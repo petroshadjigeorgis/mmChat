@@ -4,12 +4,12 @@ const PORT=process.env.PORT||3001,rooms=new Map();
 // users, messages and uploads are saved here, so they survive a restart
 const DATA=process.env.DATA_DIR||path.join(__dirname,'data'),DB=path.join(DATA,'db.json'),FILES=path.join(DATA,'files');
 const CONTACT=process.env.CONTACT||'mailto:admin@example.com'; // sent to the push services
-const MAX_FILE=8*1024*1024,MAX_ALL=200*1024*1024,files=new Map(); // oldest upload dropped first
+const MAX_FILE=8*1024*1024,MAX_VIDEO=25*1024*1024,MAX_ALL=500*1024*1024,files=new Map(); // oldest upload dropped first
 let used=0;
 
 /* ---- limits, per person (internet address) ---- */
 const MAX_NAMES=Number(process.env.MAX_NAMES)||3; // users one person can create in a room
-const MAX_MINE=40*1024*1024,IDLE=30*24*3600*1000,hits=new Map(),busy=new Map();
+const MAX_MINE=100*1024*1024,IDLE=30*24*3600*1000,hits=new Map(),busy=new Map();
 /* behind a tunnel or proxy the real address is the last one in X-Forwarded-For; it is only believed from this machine, or with TRUST_PROXY=1 */
 const who=req=>{let ip=req.socket.remoteAddress||'';const f=req.headers['x-forwarded-for'];
   if(f&&(process.env.TRUST_PROXY==='1'||process.env.RENDER||/^(::1|127\.|::ffff:127\.)/.test(ip)))ip=f.split(',').pop().trim();
@@ -56,30 +56,36 @@ async function push(u,payload){
   catch(e){console.error('push failed',e.message)}}
 function notify(room,r,m){
   const from=[...r.users.values()].find(u=>u.id===m.id);
-  const data={room,n:m.n,from:m.id,private:!!m.to,name:m.name,text:(m.text||(m.gif?'GIF':'📎 '+m.file.name)).slice(0,150)};
+  const data={room,n:m.n,from:m.id,private:!!m.to,name:m.name,text:(m.text||(m.gif?'GIF':m.file.audio?'🎤 Φωνητικό μήνυμα':'📎 '+m.file.name)).slice(0,150)};
   for(const u of r.users.values())if(u.sub&&(!m.to||u.id===m.to)&&u!==from&&u.sub.endpoint!==from?.sub?.endpoint)push(u,JSON.stringify({...data,to:u.name}))}
 /* only real pictures are shown in the page; everything else is a download, so an uploaded file can never run here */
 const imageType=b=>b.subarray(0,4).toString('hex')==='89504e47'?'image/png':b.subarray(0,3).toString('hex')==='ffd8ff'?'image/jpeg':b.subarray(0,4).toString()==='GIF8'?'image/gif':b.subarray(8,12).toString()==='WEBP'?'image/webp':null;
+/* MP4, MOV and 3GP share one container, which HEIC pictures and M4A sound use too */
+const videoType=b=>b.subarray(0,4).toString('hex')==='1a45dfa3'?'video/webm':b.subarray(4,8).toString()==='ftyp'&&/^(isom|iso\d|mp4|avc1|M4V|qt|3g|MSNV|dash)/.test(b.subarray(8,12).toString())?'video/mp4':null;
 function upload(req,res,url){
   const r=rooms.get(url.searchParams.get('room')),u=r?.users.get(url.searchParams.get('token'));
   if(!u)return send(res,403,{error:'Μπες ξανά στο δωμάτιο'});
   const to=target(r,u,url.searchParams.get('to'));if(to===null){req.resume();return send(res,400,{error:'Άγνωστος παραλήπτης'})}
-  const big=()=>send(res,413,{error:'Το αρχείο είναι πάνω από 8 MB'});
-  if(Number(req.headers['content-length'])>MAX_FILE){req.resume();return big()}
+  const big=()=>send(res,413,{error:'Πολύ μεγάλο: έως 25 MB για βίντεο, 8 MB για τα άλλα'});
+  if(Number(req.headers['content-length'])>MAX_VIDEO){req.resume();return big()}
   const ip=who(req),refuse=error=>{req.resume();send(res,429,{error})};
   if((busy.get(ip)||0)>=2)return refuse('Περίμενε να τελειώσουν τα άλλα αρχεία');
   if(tooMany('up:'+ip,10,600000))return refuse('Πολλά αρχεία. Δοκίμασε ξανά σε λίγα λεπτά.');
   busy.set(ip,(busy.get(ip)||0)+1);res.on('close',()=>{const n=busy.get(ip)-1;n?busy.set(ip,n):busy.delete(ip)});
   const parts=[];let size=0;
-  req.on('data',d=>{size+=d.length;if(size>MAX_FILE)req.destroy();else parts.push(d)});
+  req.on('data',d=>{size+=d.length;if(size>MAX_VIDEO)req.destroy();else parts.push(d)});
   req.on('end',()=>{if(!size)return send(res,400,{error:'Άδειο αρχείο'});
     if(Date.now()-u.at<600)return send(res,429,{error:'Πολύ γρήγορα!'});u.at=Date.now();
-    const data=Buffer.concat(parts),id=crypto.randomBytes(18).toString('hex'),name=clean(url.searchParams.get('name'),80)||'αρχείο',type=imageType(data);
+    const data=Buffer.concat(parts),id=crypto.randomBytes(18).toString('hex'),name=clean(url.searchParams.get('name'),80)||'αρχείο';
+    const mp4=data.subarray(4,8).toString()==='ftyp',webm=data.subarray(0,4).toString('hex')==='1a45dfa3';
+    const audio=url.searchParams.get('voice')==='1'&&(mp4||webm),secs=audio?Math.min(180,Math.max(1,Math.round(Number(url.searchParams.get('secs')))||1)):undefined;
+    const type=audio?(mp4?'audio/mp4':'audio/webm'):imageType(data)||videoType(data),video=!!type?.startsWith('video/');
+    if(!video&&size>MAX_FILE)return big();
     fs.writeFileSync(path.join(FILES,id),data);files.set(id,{size,name,type,ip});used+=size;
     // over your own allowance, your own oldest files go, not other people's
     let own=0;for(const f of files.values())if(f.ip===ip)own+=f.size;
     for(const[old,f]of files){if(own<=MAX_MINE)break;if(f.ip===ip){own-=f.size;drop(old)}}for(const old of files.keys()){if(used<=MAX_ALL)break;drop(old)}
-    post(r,u,'',{url:'/file/'+id,name,size,image:!!type},to);send(res,200,{ok:true})})}
+    post(r,u,'',{url:'/file/'+id,name,size,image:!!type&&!video&&!audio,video,audio,secs},to);send(res,200,{ok:true})})}
 const REACTIONS=['👍','❤️','😂','😮','😢','🔥','👏','🎉','😍','🤔','🙏','👎'];
 /* only GIF addresses from GIPHY may be sent as a GIF */
 const isGif=v=>typeof v==='string'&&v.length<500&&/^https:\/\/(media\d*|i)\.giphy\.com\/[\w\-./]+(\?[\w\-.=&%]*)?$/.test(v);
@@ -124,8 +130,15 @@ http.createServer((req,res)=>{
     return req.on('close',()=>{r.clients.delete(res);u.last=Date.now();save();online(r)})}
   if(req.method==='GET'&&url.pathname.startsWith('/file/')){const f=files.get(url.pathname.slice(6));
     if(!f)return send(res,404,{error:'Το αρχείο δεν υπάρχει πια'});
-    res.writeHead(200,{'Cache-Control':'no-store','Content-Type':f.type||'application/octet-stream','X-Content-Type-Options':'nosniff','Content-Disposition':(f.type?'inline':'attachment')+"; filename*=UTF-8''"+encodeURIComponent(f.name).replace(/['()*]/g,'_')});
-    return fs.createReadStream(path.join(FILES,url.pathname.slice(6))).on('error',()=>res.destroy()).pipe(res)}
+    const id=url.pathname.slice(6),range=/^bytes=(\d*)-(\d*)$/.exec(req.headers.range||'');
+    // players ask for pieces of a video, so that they can jump around in it (iPhones insist)
+    let start=0,end=f.size-1,code=200;const head={};
+    if(range&&(range[1]||range[2])){
+      if(range[1]){start=+range[1];if(range[2])end=Math.min(end,+range[2])}else start=Math.max(0,f.size-range[2]);
+      if(start>end){res.writeHead(416,{'Content-Range':'bytes */'+f.size});return res.end()}
+      code=206;head['Content-Range']=`bytes ${start}-${end}/${f.size}`}
+    res.writeHead(code,{...head,'Accept-Ranges':'bytes','Content-Length':end-start+1,'Cache-Control':'no-store','Content-Type':f.type||'application/octet-stream','X-Content-Type-Options':'nosniff','Content-Disposition':(f.type?'inline':'attachment')+"; filename*=UTF-8''"+encodeURIComponent(f.name).replace(/['()*]/g,'_')});
+    return fs.createReadStream(path.join(FILES,id),{start,end}).on('error',()=>res.destroy()).pipe(res)}
   if(req.method==='POST'&&url.pathname==='/upload')return upload(req,res,url);
   if(req.method!=='POST')return send(res,404,{error:'Δεν βρέθηκε'});
   let body='';req.setEncoding('utf8');
