@@ -1,7 +1,7 @@
 <!doctype html><html lang="el"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>mmChat</title><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png"><style>
-*{box-sizing:border-box}body{margin:0;height:100dvh;display:grid;place-items:center;font-family:system-ui,sans-serif;color:#fff;background:radial-gradient(circle at 15% 10%,#6b3df5,transparent 45%),radial-gradient(circle at 90% 90%,#e0245e,transparent 45%),#0b1c33}
+*{box-sizing:border-box}body{margin:0;height:100dvh;display:grid;place-items:center;font-family:var(--font,system-ui,sans-serif);color:#fff;background:var(--bg,radial-gradient(circle at 15% 10%,#6b3df5,transparent 45%),radial-gradient(circle at 90% 90%,#e0245e,transparent 45%),#0b1c33)}
 [hidden]{display:none!important}
-.card{width:min(560px,100%);background:#0d1f3ae6;border:2px solid #f7dc8b;border-radius:22px;box-shadow:0 24px 60px #000a;overflow:hidden}
+.card{width:min(560px,100%);background:var(--card,#0d1f3ae6);border:2px solid #f7dc8b;border-radius:22px;box-shadow:0 24px 60px #000a;overflow:hidden}
 h1{margin:0;font-size:30px;text-align:center}
 #join{display:flex;flex-direction:column;gap:12px;padding:28px;width:min(380px,92vw)}
 input,button{font:inherit;font-size:16px;border-radius:22px;border:1px solid #f7dc8b;padding:11px 16px}
@@ -10,7 +10,7 @@ input{background:#fff;color:#111;min-width:0}button{cursor:pointer;border:0;font
 header{padding:12px 16px;background:linear-gradient(90deg,#e0245e,#6b3df5);display:flex;justify-content:space-between;gap:10px;align-items:center}
 header b{font-size:20px}header>span{flex:none}header>span button{font-size:13px;padding:6px 10px}header small{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}header small button{padding:2px 9px;border-radius:12px;background:#0005;color:#fff;font-size:12px;font-weight:400}header small button.on{background:#fff;color:#241600;font-weight:700}header small i{font-style:normal;margin-left:5px;padding:0 6px;border-radius:9px;background:#e0245e;color:#fff;font-weight:700}#typing{min-height:18px;padding:0 14px;font-size:13px;font-style:italic;opacity:.8}
 #list{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:8px}
-.m{align-self:flex-start;max-width:82%;padding:8px 13px;border-radius:4px 18px 18px 18px;background:var(--c);overflow-wrap:anywhere;animation:in .35s cubic-bezier(.2,1.6,.4,1)}
+.m{font-size:var(--size,16px);align-self:flex-start;max-width:82%;padding:8px 13px;border-radius:4px 18px 18px 18px;background:var(--c);overflow-wrap:anywhere;animation:in .35s cubic-bezier(.2,1.6,.4,1)}
 .m.me{align-self:flex-end;border-radius:18px 4px 18px 18px;background:linear-gradient(135deg,#ffe58f,#f0b83c);color:#241600}
 .m small{display:block;font-size:11px;opacity:.8}.st{display:block;text-align:right;font-size:11px;margin-top:2px;opacity:.75}.st.seen{opacity:1;color:#0567c9;font-weight:700}.m.big .st{color:#ccc}.m.big .st.seen{color:#53bdeb}
 .m img{display:block;max-width:100%;max-height:260px;border-radius:10px;margin:4px 0}.m a{color:inherit;font-weight:700}#form #clip,#form #paste{background:#ffffff1c;color:#fff;padding:11px 14px}
@@ -26,16 +26,20 @@ dialog{width:min(420px,94vw);height:min(440px,70dvh);padding:0;border:2px solid 
 #q{width:100%;margin-bottom:8px}#found{columns:2;column-gap:6px}#found img{width:100%;border-radius:8px;margin-bottom:6px;cursor:pointer;display:block}#gifs small{display:block;text-align:center;opacity:.7}
 #chat{position:relative}#draw{position:absolute;left:0;right:0;z-index:5;display:flex;flex-direction:column}#board{flex:1;min-height:0;width:100%;touch-action:none;cursor:crosshair;background:#0d1f3ab3;border:2px dashed #f7dc8b}
 #tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center;padding:8px;background:#0d1f3a}#tools button{padding:5px 11px;background:#ffffff1c;color:#fff}#tools .c{width:28px;height:28px;padding:0;border:2px solid #0000;background:var(--c)}#tools .c.on{border-color:#fff;transform:scale(1.2)}#tools #sketch{background:linear-gradient(135deg,#ffe58f,#f0b83c);color:#241600}
+#settings{height:auto;max-height:85dvh;margin:auto;overflow-y:auto;padding:14px;gap:8px}#settings h4{margin:8px 0 0;font-size:13px;opacity:.75}#settings .row{display:flex;flex-wrap:wrap;gap:6px}
+#settings button{padding:8px 13px;background:#ffffff1c;color:#fff;border:2px solid #0000}#settings button.on{border-color:#f7dc8b;background:#ffffff38}#settings .bg{width:54px;height:54px;border-radius:14px;padding:0}
 #note{min-height:18px;text-align:center;color:#ffd1d1;font-size:13px}
 .fly{position:fixed;bottom:60px;font-size:54px;pointer-events:none;animation:fly 2.2s ease-out forwards}
 @keyframes in{from{opacity:0;transform:translateY(14px) scale(.85)}}@keyframes fly{to{transform:translateY(-70vh) rotate(25deg) scale(1.5);opacity:0}}
 @media(prefers-reduced-motion:reduce){.m{animation:none}.fly{display:none}}
 </style></head><body>
 <form id="join" class="card"><h1><img src="/icon.png" alt="" width="84" height="84" style="display:block;margin:0 auto 6px;border-radius:22px">mmChat</h1><input id="name" placeholder="Το όνομά σου" maxlength="20" required><input id="room" placeholder="Δωμάτιο (π.χ. parea)" maxlength="20" required><button>Μπες ▶</button><div id="err" role="alert"></div></form>
-<main id="chat" class="card" hidden><header><div><b>💬 mmChat · <span id="title"></span></b><small id="users"></small></div><span><button id="bell" type="button">🔔 Ειδοποιήσεις</button> <button id="leave" type="button">Έξοδος</button></span></header>
+<main id="chat" class="card" hidden><header><div><b>💬 mmChat · <span id="title"></span></b><small id="users"></small></div><span><button id="gear" type="button" aria-label="Ρυθμίσεις">⚙️</button> <button id="bell" type="button" aria-label="Ειδοποιήσεις">🔕</button> <button id="leave" type="button">Έξοδος</button></span></header>
 <div id="list"></div><div id="typing" aria-live="polite"></div><div id="draw" hidden><canvas id="board" aria-label="Πίνακας σχεδίασης"></canvas><div id="tools"><span id="colors"></span><button type="button" id="thick">● Λεπτό</button><button type="button" id="undo">↶</button><button type="button" id="wipe">🗑</button><button type="button" id="nodraw">✕</button><button type="button" id="sketch">Στείλε</button></div></div><div id="note" role="status"></div><div id="quick"></div><form id="form"><button id="clip" type="button" aria-label="Στείλε φωτογραφία ή αρχείο">📎</button><input id="pick" type="file" multiple hidden><button id="paste" type="button" aria-label="Επικόλληση εικόνας" hidden>📋</button><button id="smile" type="button" aria-label="Emoji και GIF">😀</button><input id="text" maxlength="300" autocomplete="off" placeholder="Γράψε μήνυμα…"><button type="submit">Στείλε</button></form></main>
 <dialog id="more"><div id="tabs"><button type="button" id="tabE" class="on">Emoji</button><button type="button" id="tabG">GIF</button><button type="button" id="close" aria-label="Κλείσιμο">✕</button></div>
 <div id="emojis"></div><div id="gifs" hidden><input id="q" autocomplete="off" placeholder="Αναζήτηση GIF…"><div id="found"></div><small id="gifnote"></small><small>Powered by GIPHY</small></div></dialog>
+<dialog id="settings" aria-label="Ρυθμίσεις"><b>⚙️ Ρυθμίσεις</b><h4>Γραμματοσειρά</h4><div class="row" id="fonts"></div><h4>Μέγεθος μηνυμάτων</h4><div class="row" id="sizes"></div>
+<h4>Φόντο</h4><div class="row" id="bgs"></div><div class="row"><button type="button" id="photo">🖼 Δική μου φωτογραφία</button><button type="button" id="reset">Επαναφορά</button></div><input id="bgfile" type="file" accept="image/*" hidden><small id="setnote" role="status"></small><button type="button" id="done">Έτοιμο</button></dialog>
 <script>
 const $=id=>document.getElementById(id);let me,stream,msgs=[],users=[],reads={all:[],dm:{},own:{}},peer=0,told={},typers=new Map(),typed=0;
 /* peer = 0 is the whole room, otherwise the id of the person in a private chat */
@@ -110,7 +114,7 @@ async function subscribe(){
   await post('/subscribe',{room:me.room,token:me.token,sub:s.toJSON()})}
 const wanted=()=>!!store.get(key(me.room,me.name))?.push&&canPush&&Notification.permission==='granted';
 const remember=push=>store.set(key(me.room,me.name),{token:me.token,push});
-function bell(){$('bell').textContent=wanted()?'🔔 Ενεργές':'🔕 Ειδοποιήσεις'}
+function bell(){$('bell').textContent=wanted()?'🔔':'🔕';$('bell').title=wanted()?'Ειδοποιήσεις: ενεργές':'Ειδοποιήσεις: κλειστές';$('bell').setAttribute('aria-label',$('bell').title)}
 $('bell').onclick=async()=>{const note=t=>$('note').textContent=t;
   if(!canPush)return note('Αυτός ο browser δεν υποστηρίζει ειδοποιήσεις εδώ (θέλει HTTPS· σε iPhone: Προσθήκη στην οθόνη Αφετηρίας).');
   try{if(wanted()){await post('/subscribe',{room:me.room,token:me.token,sub:null});remember(false)}
@@ -211,6 +215,35 @@ $('sketch').onclick=()=>{if(!strokes.length)return;const out=document.createElem
   o.fillStyle='#16325c';o.fillRect(0,0,out.width,out.height);o.drawImage(board,0,0);$('sketch').disabled=true;
   out.toBlob(async b=>{if(await sendFile(new File([b],'σκίτσο.png',{type:'image/png'}),to))endDraw();$('sketch').disabled=false},'image/png')};
 {const b=document.createElement('button');b.type='button';b.textContent='✏️ Σχέδιο';b.onclick=()=>$('draw').hidden?startDraw():endDraw();$('quick').prepend(b)}
+/* ⚙️ looks: saved on this device only, nobody else sees them */
+const FONTS={system:['Κανονική','system-ui,sans-serif'],comfortaa:['Στρογγυλή','Comfortaa'],serif:['Κλασική','Noto Serif'],mono:['Γραφομηχανή','Ubuntu Mono'],hand:['Χειρόγραφη','Mynerve']};
+const SIZES={small:['Μικρά','14px'],normal:['Κανονικά','16px'],large:['Μεγάλα','19px'],huge:['Πολύ μεγάλα','22px']};
+const BGS={default:['Αρχικό',''],ocean:['Ωκεανός','linear-gradient(160deg,#0f4c75,#06202e)'],forest:['Δάσος','linear-gradient(160deg,#1f5f43,#0a1f17)'],sunset:['Ηλιοβασίλεμα','linear-gradient(160deg,#8a3b6b,#b5533c 55%,#2b1530)'],
+  night:['Νύχτα','radial-gradient(#ffffff55 1px,#0000 1.5px) 0 0/37px 37px,#070b1a'],candy:['Καραμέλα','linear-gradient(135deg,#6b3df5,#c2247a,#c45a12)'],black:['Μαύρο','#000']};
+let look={font:'system',size:'normal',bg:'default',...store.get('mm:look')};
+function apply(){const css=document.documentElement.style,font=FONTS[look.font]||FONTS.system;
+  if(look.font!=='system'&&FONTS[look.font]&&!document.getElementById('f-'+look.font)){const l=document.createElement('link');l.id='f-'+look.font;l.rel='stylesheet';
+    l.href='https://fonts.googleapis.com/css2?family='+font[1].replace(/ /g,'+')+'&display=swap';document.head.append(l)}
+  css.setProperty('--font',look.font==='system'?font[1]:'"'+font[1]+'",system-ui,sans-serif');
+  css.setProperty('--size',(SIZES[look.size]||SIZES.normal)[1]);
+  const photo=look.bg==='photo'&&store.get('mm:photo'),bg=photo?'linear-gradient(#0008,#0008),url("'+photo+'") center/cover':(BGS[look.bg]||BGS.default)[1];
+  for(const v of['--bg','--card'])bg?css.setProperty(v,bg):css.removeProperty(v);
+  for(const[row,key]of[['fonts','font'],['sizes','size'],['bgs','bg']])for(const b of $(row).children)b.classList.toggle('on',b.dataset.v===look[key])}
+function choose(key,v){look[key]=v;store.set('mm:look',look);$('setnote').textContent='';apply()}
+function option(row,key,v,label){const b=document.createElement('button');b.type='button';b.dataset.v=v;b.textContent=label;b.onclick=()=>choose(key,v);$(row).append(b);return b}
+for(const[v,[label]]of Object.entries(FONTS))option('fonts','font',v,label);
+for(const[v,[label]]of Object.entries(SIZES))option('sizes','size',v,label);
+for(const[v,[label,css]]of Object.entries(BGS)){const b=option('bgs','bg',v,'');b.className='bg';b.title=label;b.setAttribute('aria-label',label);b.style.background=css||'linear-gradient(135deg,#6b3df5,#0b1c33 50%,#e0245e)'}
+/* a photo is shrunk first, so it fits in the browser's small storage */
+$('photo').onclick=()=>$('bgfile').click();
+$('bgfile').onchange=async()=>{const f=$('bgfile').files[0];$('bgfile').value='';if(!f)return;
+  try{const img=await createImageBitmap(f),k=Math.min(1,1280/Math.max(img.width,img.height)),c=document.createElement('canvas');c.width=img.width*k;c.height=img.height*k;
+    c.getContext('2d').drawImage(img,0,0,c.width,c.height);localStorage.setItem('mm:photo',JSON.stringify(c.toDataURL('image/jpeg',.75)));choose('bg','photo')}
+  catch{$('setnote').textContent='Δεν μπόρεσα να βάλω αυτή τη φωτογραφία.'}};
+$('reset').onclick=()=>{look={font:'system',size:'normal',bg:'default'};store.set('mm:look',look);try{localStorage.removeItem('mm:photo')}catch{}$('setnote').textContent='';apply()};
+$('gear').onclick=()=>$('settings').showModal();$('done').onclick=()=>$('settings').close();
+$('settings').onclick=e=>{if(e.target!==$('settings'))return;const r=$('settings').getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)$('settings').close()};
+apply();
 /* come straight back in after a reload or a tap on a notification */
 if($('room').value&&$('name').value&&store.get(key($('room').value,$('name').value))&&(q.get('room')||prev?.in))$('join').requestSubmit();
 </script></body></html>
