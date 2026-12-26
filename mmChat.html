@@ -33,8 +33,8 @@ dialog{width:min(420px,94vw);height:min(440px,70dvh);padding:0;border:2px solid 
 @keyframes in{from{opacity:0;transform:translateY(14px) scale(.85)}}@keyframes fly{to{transform:translateY(-70vh) rotate(25deg) scale(1.5);opacity:0}}
 @media(prefers-reduced-motion:reduce){.m{animation:none}.fly{display:none}}
 </style></head><body>
-<form id="join" class="card"><h1><img src="/icon.png" alt="" width="84" height="84" style="display:block;margin:0 auto 6px;border-radius:22px">mmChat</h1><input id="name" placeholder="Το όνομά σου" maxlength="20" required><input id="room" placeholder="Δωμάτιο (π.χ. parea)" maxlength="20" required><button>Μπες ▶</button><div id="err" role="alert"></div></form>
-<main id="chat" class="card" hidden><header><div><b>💬 mmChat · <span id="title"></span></b><small id="users"></small></div><span><button id="gear" type="button" aria-label="Ρυθμίσεις">⚙️</button> <button id="bell" type="button" aria-label="Ειδοποιήσεις">🔕</button> <button id="leave" type="button">Έξοδος</button></span></header>
+<form id="join" class="card"><h1><img src="/icon.png" alt="" width="84" height="84" style="display:block;margin:0 auto 6px;border-radius:22px">mmChat</h1><input id="name" placeholder="Το όνομά σου" maxlength="20" required><input id="room" type="hidden" value="mm"><input id="secret" type="password" placeholder="Μυστικό κλειδί" maxlength="60" autocomplete="off" autocapitalize="off" required><button>Μπες ▶</button><div id="err" role="alert"></div></form>
+<main id="chat" class="card" hidden><header><div><b>💬 mmChat <span id="title"></span></b><small id="users"></small></div><span><button id="gear" type="button" aria-label="Ρυθμίσεις">⚙️</button> <button id="bell" type="button" aria-label="Ειδοποιήσεις">🔕</button> <button id="leave" type="button">Έξοδος</button></span></header>
 <div id="list"></div><div id="typing" aria-live="polite"></div><div id="draw" hidden><canvas id="board" aria-label="Πίνακας σχεδίασης"></canvas><div id="tools"><span id="colors"></span><button type="button" id="thick">● Λεπτό</button><button type="button" id="undo">↶</button><button type="button" id="wipe">🗑</button><button type="button" id="nodraw">✕</button><button type="button" id="sketch">Στείλε</button></div></div><div id="note" role="status"></div><div id="quick"></div><div id="rec" hidden><span id="rectime" role="status"></span><button type="button" id="nomic">✕ Ακύρωση</button><button type="button" id="sendmic">Στείλε 🎤</button></div><form id="form"><button id="clip" type="button" aria-label="Στείλε φωτογραφία ή αρχείο">📎</button><input id="pick" type="file" multiple hidden><button id="paste" type="button" aria-label="Επικόλληση εικόνας" hidden>📋</button><button id="smile" type="button" aria-label="Emoji και GIF">😀</button><input id="text" maxlength="300" autocomplete="off" placeholder="Γράψε μήνυμα…"><button type="submit">Στείλε</button></form></main>
 <dialog id="more"><div id="tabs"><button type="button" id="tabE" class="on">Emoji</button><button type="button" id="tabG">GIF</button><button type="button" id="close" aria-label="Κλείσιμο">✕</button></div>
 <div id="emojis"></div><div id="gifs" hidden><input id="q" autocomplete="off" placeholder="Αναζήτηση GIF…"><div id="found"></div><small id="gifnote"></small><small>Powered by GIPHY</small></div></dialog>
@@ -60,7 +60,8 @@ async function seen(){const l=$('list');if(!me||$('chat').hidden||!looking()||l.
   const before=told[c];told[c]=n;chips();try{await post('/read',{room:me.room,token:me.token,to:c,n})}catch{told[c]=before}}
 addEventListener('focus',seen);document.addEventListener('visibilitychange',seen);
 const q=new URLSearchParams(location.search);const prev=store.get('mm:last');
-$('room').value=q.get('room')||prev?.room||'';$('name').value=q.get('name')||prev?.name||'';
+try{$('secret').value=sessionStorage.getItem('mm:key')||''}catch{} // kept only while this tab is open
+$('name').value=q.get('name')||prev?.name||'';
 async function post(url,data){const r=await fetch(url,{method:'POST',body:JSON.stringify(data)}),j=await r.json();if(!r.ok)throw Error(j.error);return j}
 function add(m,fresh){const el=document.createElement('div'),who=document.createElement('small');
   el.className='m'+(m.id===me.id?' me':'');el.style.setProperty('--c',['#b8323a','#2460c4','#17804c','#b86a00','#7b3fb5'][m.id%5]);
@@ -99,13 +100,12 @@ function picker(el,m){const open=el.querySelector('.pick');document.querySelecto
 const nameOf=id=>users.find(u=>u.id===id)?.name||msgs.find(m=>m.id===id)?.name||'?';
 function render(){$('list').replaceChildren();msgs.filter(m=>convOf(m)===peer).forEach(m=>add(m));ticks()}
 /* the people bar: tap a name for a private chat */
-function chips(){const chip=(c,label)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.className=c===peer?'on':'';b.onclick=()=>open(c);
-    const k=c===peer&&looking()?0:unread(c);if(k){const i=document.createElement('i');i.textContent=k;b.append(i)}return b};
-  $('users').replaceChildren(chip(0,'👥 Όλοι'),...users.filter(u=>u.name!==me.name).sort((a,b)=>b.online-a.online||b.last-a.last).map(u=>
-    chip(u.id,(u.online?'🟢 '+u.name:'⚪ '+u.name+' · '+when(u.last)))));
+function chips(){
+  $('users').replaceChildren(...users.filter(u=>u.name!==me.name).map(u=>{const s=document.createElement('button');s.type='button';
+    s.textContent=u.online?'🟢 '+u.name+' · online':'⚪ '+u.name+' · τελευταία φορά '+when(u.last);return s}));
   let total=0;for(const c of new Set(msgs.map(convOf)))total+=c===peer&&looking()?0:unread(c);
   document.title=(total?'('+total+') ':'')+'mmChat'}
-function open(c){if(c!==peer){endDraw();endRec()}peer=c;$('title').textContent=c?'🔒 '+nameOf(c):me.room;$('text').placeholder=c?'Ιδιωτικό μήνυμα…':'Γράψε μήνυμα…';$('text').value='';$('note').textContent='';
+function open(c){if(c!==peer){endDraw();endRec()}peer=c;$('title').textContent=c?'🔒 '+nameOf(c):'🔒';$('text').placeholder=c?'Ιδιωτικό μήνυμα…':'Γράψε μήνυμα…';$('text').value='';$('note').textContent='';
   render();chips();showTyping();seen()}
 function showTyping(){const who=[...typers.values()].filter(t=>t.conv===peer).map(t=>t.name);
   $('typing').textContent=who.length?who.join(', ')+(who.length>1?' γράφουν…':' γράφει…'):''}
@@ -131,8 +131,9 @@ $('bell').onclick=async()=>{const note=t=>$('note').textContent=t;
       await subscribe();remember(true)}
     note('');bell()}catch(e){note('Δεν ενεργοποιήθηκαν: '+e.message)}};
 $('join').onsubmit=async e=>{e.preventDefault();const room=$('room').value,name=$('name').value;
-  try{me=await post('/join',{name,room,token:store.get(key(room,name))?.token})}catch(x){$('err').textContent=x.message;return}
-  $('err').textContent='';remember(!!store.get(key(me.room,me.name))?.push);store.set('mm:last',{room:me.room,name:me.name,in:true});
+  try{me=await post('/join',{name,room,key:$('secret').value,token:store.get(key(room,name))?.token})}catch(x){$('err').textContent=x.message;return}
+  $('err').textContent='';try{sessionStorage.setItem('mm:key',$('secret').value)}catch{}
+  remember(!!store.get(key(me.room,me.name))?.push);store.set('mm:last',{room:me.room,name:me.name,in:true});
   history.replaceState(null,'','/?'+new URLSearchParams({room:me.room,name:me.name}));
   bell();if(wanted())subscribe().catch(()=>{});
   $('join').hidden=true;$('chat').hidden=false;msgs=[];users=[];reads={all:[],dm:{},own:{}};told={};typers.clear();showTyping();open(Number(q.get('dm'))||0);q.delete('dm');
@@ -147,7 +148,7 @@ $('join').onsubmit=async e=>{e.preventDefault();const room=$('room').value,name=
   stream.addEventListener('users',e=>{users=JSON.parse(e.data);if(peer)$('title').textContent='🔒 '+nameOf(peer);chips()});
   stream.onerror=()=>{$('note').textContent='Χάθηκε η σύνδεση. Αν δεν επανέλθει, πάτα Έξοδος και ξαναμπές.'}};
 $('form').onsubmit=async e=>{e.preventDefault();const t=$('text').value.trim();if(t&&await say(t))$('text').value=''};
-$('leave').onclick=()=>{endDraw();endRec();stream.close();history.replaceState(null,'','/');store.set('mm:last',{room:me.room,name:me.name,in:false});
+$('leave').onclick=()=>{try{sessionStorage.removeItem('mm:key')}catch{}$('secret').value='';endDraw();endRec();stream.close();history.replaceState(null,'','/');store.set('mm:last',{room:me.room,name:me.name,in:false});
   post('/subscribe',{room:me.room,token:me.token,sub:null}).catch(()=>{}); 
   $('chat').hidden=true;$('join').hidden=false};
 $('list').onscroll=seen;
@@ -287,5 +288,5 @@ async function startRec(){if(recording)return;const note=t=>$('note').textConten
 $('nomic').onclick=()=>endRec(false);$('sendmic').onclick=()=>endRec(true);
 {const b=document.createElement('button');b.type='button';b.textContent='🎤 Φωνή';b.onclick=startRec;$('quick').prepend(b)}
 /* come straight back in after a reload or a tap on a notification */
-if($('room').value&&$('name').value&&store.get(key($('room').value,$('name').value))&&(q.get('room')||prev?.in))$('join').requestSubmit();
+if($('secret').value&&$('name').value&&store.get(key($('room').value,$('name').value))&&(q.get('room')||prev?.in))$('join').requestSubmit();
 </script></body></html>

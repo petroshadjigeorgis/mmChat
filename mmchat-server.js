@@ -20,6 +20,10 @@ function tooMany(key,max,ms){const now=Date.now(),list=(hits.get(key)||[]).filte
 setInterval(()=>{for(const[k,l]of hits)if(Date.now()-l[l.length-1]>3600000)hits.delete(k)},600000);
 const drop=id=>{const f=files.get(id);if(f){used-=f.size;files.delete(id);fs.rmSync(path.join(FILES,id),{force:true})}};
 
+/* ---- one chat for two people, opened with a key that changes every day: ddmm + suffix ---- */
+const ROOM='mm',SEATS=2,SUFFIX=(process.env.KEY_SUFFIX||'mm').toLowerCase(),KEY_TZ=process.env.KEY_TZ||'Europe/Athens';
+const todayKey=()=>{const p=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:KEY_TZ,day:'2-digit',month:'2-digit'}).formatToParts(new Date()).map(x=>[x.type,x.value]));return p.day+p.month+SUFFIX};
+
 /* ---- saving ---- */
 fs.mkdirSync(FILES,{recursive:true});
 let vapid,timer;
@@ -144,9 +148,13 @@ http.createServer((req,res)=>{
   let body='';req.setEncoding('utf8');
   req.on('data',d=>{body+=d;if(body.length>4000)req.destroy()});
   req.on('end',()=>{let a;try{a=JSON.parse(body)||{}}catch{return send(res,400,{error:'Λάθος αίτημα'})}
-    const room=clean(a.room,20).toLowerCase();
+    const room=url.pathname==='/join'?ROOM:clean(a.room,20).toLowerCase();
     if(url.pathname==='/join'){const ip=who(req),name=clean(a.name,20);
-      if(tooMany('join:'+ip,20,60000))return send(res,429,{error:'Πολλές προσπάθειες. Περίμενε ένα λεπτό.'});if(!name||!room)return send(res,400,{error:'Γράψε όνομα και δωμάτιο'});
+      // 5 wrong keys, then that address waits 10 minutes
+      const fails=(hits.get('key:'+ip)||[]).filter(t=>Date.now()-t<600000);
+      if(fails.length>=5)return send(res,429,{error:'Πολλά λάθος κλειδιά. Περίμενε 10 λεπτά.'});
+      if(clean(a.key,60).toLowerCase()!==todayKey()){hits.set('key:'+ip,[...fails,Date.now()]);return send(res,403,{error:'Λάθος κλειδί'})}
+      if(tooMany('join:'+ip,20,60000))return send(res,429,{error:'Πολλές προσπάθειες. Περίμενε ένα λεπτό.'});if(!name)return send(res,400,{error:'Γράψε το όνομά σου'});
       if(!rooms.has(room)){if(tooMany('room:'+ip,5,3600000))return send(res,429,{error:'Έφτιαξες πολλά δωμάτια. Δοκίμασε αργότερα.'});if(rooms.size>=500)return send(res,429,{error:'Πάρα πολλά δωμάτια'});rooms.set(room,{users:new Map(),clients:new Map(),messages:[],seq:0})}
       const r=rooms.get(room);
       const known=r.users.get(a.token); // same browser coming back: same user
@@ -156,7 +164,7 @@ http.createServer((req,res)=>{
       // names unused for 30 days no longer count against the limit
       const count=[...r.users.values()].filter(o=>o.ip===ip&&Date.now()-(o.last||0)<IDLE).length;
       if(count>=MAX_NAMES)return send(res,429,{error:'Έχεις ήδη '+MAX_NAMES+' χρήστες σε αυτό το δωμάτιο'});
-      if(r.users.size>=100)return send(res,429,{error:'Το δωμάτιο γέμισε'});
+      if(r.users.size>=SEATS)return send(res,403,{error:'Το chat είναι μόνο για 2 άτομα και είναι ήδη πλήρες'});
       const token=crypto.randomBytes(18).toString('hex'),id=r.users.size+1;r.users.set(token,{id,name,at:0,ip,last:Date.now()});save();
       return send(res,200,{room,token,id,name})}
     if(url.pathname==='/subscribe'){const r=rooms.get(room),u=r?.users.get(a.token),s=a.sub;
